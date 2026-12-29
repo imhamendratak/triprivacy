@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TriPrivacy: DPDP consent for Indian websites</title>
+<meta name="description" content="Scan your website, add two lines of code, and ask customers for consent in English and 12 Indian languages.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="wrap bar"><a class="brand" href="/">TriPrivacy</a><a class="hide" href="#how">How it works</a><a href="/app">Log in</a></header>
+<main>
+<section class="wrap hero">
+  <div>
+    <h1>Get your website ready for the DPDP Act</h1>
+    <p class="lede">See which trackers run before your customers agree. Then add two lines of code, and ask them properly, in the language they read.</p>
+    <form class="scan" id="scan"><label class="sr" for="url">Your website address</label><input id="url" name="url" required placeholder="yourshop.in" autocomplete="url" inputmode="url" autocapitalize="none" spellcheck="false"><button class="btn">Scan my site</button></form>
+    <p class="msg" id="msg" role="status">Free, and usually done in under a minute. No sign-up needed.</p>
+  </div>
+  <div class="sample"><div class="tabs-l" id="langs" role="group" aria-label="See the notice in another language"></div><div class="card" id="card"></div></div>
+</section>
+<section class="wrap" id="report" hidden aria-live="polite"></section>
+<section class="band" id="how"><div class="wrap">
+  <h2>From scan to working consent notice</h2>
+  <div class="steps">
+    <div class="step"><div><h3>1. Scan</h3><p>We open your site in a real browser, as a first-time visitor who has not clicked anything. You see the trackers that ran, what your forms ask for, and what is missing.</p></div><ul class="findings"><li><span class="tag fix">Fix</span><b class="t">3 trackers ran before the visitor agreed</b><span class="r">Act s.6(1)</span><p class="d">Google Analytics, Meta Pixel, MoEngage</p></li><li><span class="tag fix">Fix</span><b class="t">A consent box is ticked in advance</b><span class="r">Act s.6(1)</span><p class="d">Send me WhatsApp offers</p></li></ul></div>
+    <div class="step"><div><h3>2. Add two lines</h3><p>Paste them at the top of your site's head section. Your notice is already filled in from the scan. Ads and analytics now wait for a yes. Payments and login keep working.</p></div><pre>&lt;meta http-equiv="Content-Security-Policy" content="object-src * data: blob:"&gt;
+&lt;script src="https://…/w/your-key.js"&gt;&lt;/script&gt;</pre></div>
+    <div class="step"><div><h3>3. Keep the proof</h3><p>If a customer questions their consent, you have to show it. Each choice is saved with the exact notice they saw, the language and the time. Records are chained, so a later edit shows up.</p></div><div class="scroll"><table><thead><tr><th>Time</th><th>Choice</th><th>Language</th><th>Notice</th></tr></thead><tbody><tr><td>14:02:11</td><td>Analytics yes, ads no</td><td lang="ta">தமிழ்</td><td>4be1c09a7d52</td></tr><tr><td>14:02:48</td><td>All no</td><td lang="hi">हिन्दी</td><td>4be1c09a7d52</td></tr><tr><td>14:05:30</td><td>Withdrawn</td><td>English</td><td>4be1c09a7d52</td></tr></tbody></table><p class="dim">Sample records</p></div></div>
+  </div>
+</div></section>
+<section class="wrap" style="padding-block:72px">
+  <h2>What the law asks, and what TriPrivacy does</h2>
+  <table class="duties"><thead><tr><th>Your duty</th><th>Law</th><th>TriPrivacy</th><th>Penalty up to</th></tr></thead><tbody><tr><td>Ask before you use data</td><td data-l="Law" data-law>Act s.6(1)</td><td>Blocks ads, analytics, chat and CRM scripts until the customer says yes</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Give a clear, itemised notice</td><td data-l="Law" data-law>Act s.5, Rule 3</td><td>Writes it from your scan: what data, why, who gets it, who to contact</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Offer it in Indian languages</td><td data-l="Law" data-law>Act s.5(3)</td><td>English and 12 of the 22 scheduled languages so far, as drafts to be checked</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Make withdrawing as easy as agreeing</td><td data-l="Law" data-law>Act s.6(4), s.6(6)</td><td>A button on every page, and a signal to your marketing tools to stop</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Be able to prove consent</td><td data-l="Law" data-law>Act s.6(10)</td><td>Keeps each choice with the notice, language and time</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Tell existing customers</td><td data-l="Law" data-law>Act s.5(2)</td><td>Writes the message for WhatsApp, SMS and email</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Answer requests and complaints</td><td data-l="Law" data-law>Act s.11, s.13, Rule 14</td><td>Gives customers a request page, and you the deadline and a draft reply</td><td data-l="Penalty up to">₹50 crore</td></tr><tr><td>Protect children</td><td data-l="Law" data-law>Act s.9, Rule 10</td><td>Turns tracking off for under-18s. Checking a parent’s identity is up to you</td><td data-l="Penalty up to">₹200 crore</td></tr><tr><td>Report data breaches</td><td data-l="Law" data-law>Act s.8(6), Rule 7</td><td>Drafts the reports and counts the 72 hours. You send them</td><td data-l="Penalty up to">₹200 crore</td></tr><tr><td>Keep data secure</td><td data-l="Law" data-law>Act s.8(5), Rule 6</td><td>A checklist only. This is up to you and your vendors</td><td data-l="Penalty up to">₹250 crore</td></tr></tbody></table>
+  <p class="dim" style="margin-top:20px;max-width:60em">These are the highest amounts. The Data Protection Board can fine a business only after an inquiry, and only if the breach is significant. The Act applies to small shops too: there is no size limit, and no exemption for startups had been notified when we checked. TriPrivacy is software, not legal advice, so have a lawyer review your notice.</p>
+</section>
+<section class="band"><div class="wrap"><h2>The date to plan for is 13 May 2027</h2><p class="lede" style="max-width:44em;margin-top:14px">That is when the duties on notice, consent, customer rights and penalties begin. Data you already hold on that day is covered too. A plan to shorten the wait was discussed in 2026, but we found no change to the Rules when we checked on 29 December 2026.</p><a class="btn" href="#scan">Scan my site</a></div></section>
+</main>
+<footer class="wrap foot"><p>TriPrivacy is a tool that each business runs for its own website. It is not a Consent Manager registered with the Data Protection Board of India, and it does not combine a person's consent across businesses.</p><p>Links to the Act and Rules go to <a href="https://www.dpdpa.com/">dpdpa.com</a>, a free resource by Adv. (Dr.) Prashant Mali. We are not connected with it.</p></footer>
+<script src="/ui.js"></script><script src="/home.js"></script>
+</body></html>

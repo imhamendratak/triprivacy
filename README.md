@@ -1,1 +1,111 @@
-# triprivacy
+# TriPrivacy
+
+Consent for Indian websites under the Digital Personal Data Protection Act, 2023.
+Scan a site, add two lines of code, and trackers wait until the customer says yes.
+
+Check the name "TriPrivacy" for existing trademarks before you launch.
+
+## Run it
+
+```bash
+npm install && npx playwright install chromium
+```
+
+```bash
+npm run demo
+```
+
+Open http://localhost:4000 and scan `http://localhost:4101`, a pretend shop full of trackers. Add it in the
+dashboard, then open http://localhost:4102 to see the same shop with TriPrivacy installed. (In the demo, "Check my
+site" re-scans :4101, which stays uninstalled on purpose.)
+
+```bash
+npm test
+```
+
+## How it fits together
+
+| Part | File |
+| --- | --- |
+| Scanner: opens up to 4 pages in Chromium as a new visitor | `src/scanner.js` |
+| Network guard: keeps the scanner out of private networks | `src/egress.js` |
+| Known services (payments, CRM, ads…) and what each receives | `src/vendors.js` |
+| Law dates, limits and the readiness checklist | `src/law.js` |
+| Signals withdrawals to the shop's own tools | `src/webhook.js` |
+| Notice text in 13 languages | `src/i18n.js` |
+| Notice content, versioning and blocking rules | `src/notice.js` |
+| Consent records, hash-chained and append-only | `src/ledger.js` |
+| Script that runs on the shop's pages | `widget/widget.js` |
+| Dashboard and landing page | `public/` |
+| WordPress / WooCommerce plugin | `integrations/wordpress/` |
+
+Choices worth knowing about:
+
+- **A tracker the notice does not mention stays blocked, even after "Allow all".** Consent only covers what the
+  person was told. Re-scan to add it.
+- **Changing a service, purpose or data item creates a new notice version and asks people again.** Changing colours does not.
+- **Phone numbers and emails in consent records are stored as keyed hashes**, different for each business.
+  Requests from the privacy page do keep the contact, because the business has to reply.
+- **Why the install has a `<meta>` line:** Chrome preloads tags written in the HTML before our script can act. That line
+  makes it wait. Without it, 2 to 3 tracker requests escaped on every test load; with it, none did.
+
+- **"I am under 18" turns everything optional off and sends nothing to the server.** The Act bans tracking and targeted ads
+  for children even if a parent agrees (s.9(3)). Set the site to "meant for children" to remove those purposes for everyone.
+- **Closed customer requests lose their personal details after a year**, and so do access logs (Rule 8(3)).
+
+## Withdrawal webhook
+
+Set an https address under Notice. When someone withdraws through a form, your API or the privacy page, TriPrivacy posts
+`{"event":"consent.withdrawn","contact":"+91…","decisions":{…},"recordId":"…","at":"…"}` and retries for about three days.
+Check `X-TriPrivacy-Signature: t=…,v1=…`: `v1` is the HMAC-SHA256 of `t + "." + body`, using the secret shown in the dashboard.
+Choices made on the consent notice itself are not sent, because those visitors are anonymous.
+
+## Tags that need a manual change
+
+`<iframe>` tags written straight into the HTML start loading before any script can stop them. Change `src` to `data-src` and
+add the purpose. "Check my site" lists the ones it finds. The WordPress plugin does this for YouTube, Vimeo and Google Maps.
+
+```html
+<iframe data-triprivacy="functional" data-src="https://www.youtube.com/embed/…"></iframe>
+<script type="text/plain" data-triprivacy="analytics" data-src="https://…"></script>
+```
+
+Purposes: `functional`, `analytics`, `advertising`, `messaging`. In page code: `TriPrivacy.has('analytics')`, `TriPrivacy.open()`,
+and the `triprivacy:consent` event. Any element with `data-triprivacy-open` opens the choices.
+
+## Going live
+
+| Variable | Meaning |
+| --- | --- |
+| `PUBLIC_URL` | Public https address. It goes into every install snippet, so set it first |
+| `DATA_DIR` | Database and secret. Back up both |
+| `TRIPRIVACY_SECRET` | Optional. Overrides the generated secret. If it is lost, lookups by phone or email stop working |
+| `TRUST_PROXY=1` | Set when behind exactly one reverse proxy, so rate limits see the real visitor |
+| `SCAN_ALLOW_HOSTS` | Private `host:port` pairs the scanner may open. Development only |
+
+The Dockerfile has not been built yet. SQLite suits one server; move to Postgres before running several.
+
+If this server is down, shops still work but their trackers are **not** blocked, because the script never arrives. Put a CDN
+in front of `/w/` and monitor uptime.
+
+## Not built yet
+
+- Verified parental consent for accounts of under-18s (s.9(1), Rule 10), for example through DigiLocker. Tracking is blocked, but that check is not done.
+- The other 10 Eighth Schedule languages (Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Sanskrit, Santali, Sindhi). All non-English text is a machine draft that needs a fluent reader.
+- Identity check (OTP) on customer requests, email alerts, password reset, team accounts, billing.
+- Ready-made connectors for MoEngage, CleverTap, WhatsApp tools and similar. The webhook is generic, so someone has to connect it.
+- Sending breach reports or customer notices. TriPrivacy writes the drafts; people send them.
+- Deleting old consent records. They are kept as proof with no end date; decide a period with your lawyer.
+- Tests in Safari and Firefox, and on a real Shopify store. Shopify checkout and app pixels are outside this script's reach.
+
+## Legal position
+
+- This is software, not legal advice. Have a privacy lawyer review the notice and the legal basis for "Running the site".
+- Checked on 29 December 2026 against the Gazette PDF of the Act and the rule texts on [dpdpa.com](https://www.dpdpa.com/),
+  by Adv. (Dr.) Prashant Mali. We are not connected with that site. Its commentary and templates are its copyright and are not copied here.
+- The main duties start on 13 May 2027 (Rule 1(4), counted from the Gazette date of 13 November 2025). Someone could argue for
+  the 14th, because the Gazette was digitally signed a day later. Plan for the 13th.
+- Not settled yet: how layered notices will be judged, and any official guidance on cookies. The Board had issued no orders when we checked.
+- When the law changes, update `src/law.js`, the wording in `src/i18n.js` and the landing page table.
+- Under the Act, a "Consent Manager" is a company registered with the Data Protection Board. TriPrivacy is not one, and should not be
+  marketed as one. It serves each business separately and never combines a person's consent across businesses.
