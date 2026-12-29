@@ -47,7 +47,7 @@ function inspect() {
     title: document.title.slice(0, 120), fields, preticked, bundled, links, banner,
     triprivacy: !!(window.TriPrivacy && window.TriPrivacy.key) && window.TriPrivacy.key,
     grievance: /grievance|data protection officer|privacy officer|nodal officer/i.test(body),
-    terms: { implied: (body.match(/[^.!?]{0,60}\bby (continuing|using|browsing|visiting|accessing)[^.!?]{0,220}[.!?]/gi) || []).map((x) => x.trim()).find((x) => /\b(agree|consent|accept)/i.test(x) && /cookie|personal (data|information)|collection|tracking/i.test(x)) || null, board: /data protection board/i.test(body), rights: /(withdraw|delete|erase|correct)[^.]{0,60}(consent|personal (data|information)|your data)/i.test(body), replyTime: /grievance[^]{0,600}?\b\d{1,3}\s*(working |business )?(days|hours)/i.test(body), kids: /\b(kids|children'?s|toddler|baby|babies|toys?)\b/i.test([document.title, document.querySelector('meta[name=description]')?.content, txt(document.querySelector('nav'))].join(' ')) },
+    terms: { implied: (body.match(/[^.!?]{0,60}\bby (continuing|using|browsing|visiting|accessing)[^.!?]{0,220}[.!?]/gi) || []).map((x) => x.slice(x.search(/\bby (continuing|using|browsing|visiting|accessing)/i))).map((x) => x[0].toUpperCase() + x.slice(1)).find((x) => /\b(agree|consent|accept)/i.test(x) && /cookie|personal (data|information)|collection|tracking/i.test(x)) || null, board: /data protection board/i.test(body), rights: /(withdraw|delete|erase|correct)[^.]{0,60}(consent|personal (data|information)|your data)/i.test(body), replyTime: /grievance[^]{0,600}?\b\d{1,3}\s*(working |business )?(days|hours)/i.test(body), kids: /\b(kids|children'?s|toddler|baby|babies|toys?)\b/i.test([document.title, document.querySelector('meta[name=description]')?.content, txt(document.querySelector('nav'))].join(' ')) },
     indic: /[\u0900-\u0D7F]{4,}/.test(body),
     chars: body.length,
   };
@@ -137,7 +137,8 @@ function assess({ url, origin, own, pages, privacyLink, cookies, requests }) {
   const banner = pages.map((p) => p.banner).find(Boolean) || null;
   const triprivacy = pages.map((p) => p.triprivacy).find(Boolean) || null;
   const F = [];
-  const add = (level, title, detail, rule, fix) => F.push({ level, title, detail, rule, fix });
+  // `detail` is what the scanner saw. Pass { why } when it explains the rule instead.
+  const add = (level, title, detail, rule, fix) => F.push({ level, title, detail: detail.why ? '' : detail, why: detail.why || '', rule, fix });
 
   if (early.length && triprivacy) for (const v of early) add('fix', `${v.name} still loads before consent`, `Seen as: ${v.type}`, 'Act s.6(1)',
     v.type === 'document' ? `Find its <iframe> tag. Change src= to data-src= and add data-triprivacy="${v.purpose}".`
@@ -154,19 +155,19 @@ function assess({ url, origin, own, pages, privacyLink, cookies, requests }) {
   if (bundled.length) add('fix', 'One tick box asks for two different things', bundled.join(' · '), 'Act s.6(1)', 'Give marketing its own box. Agreeing to your terms must not also mean agreeing to offers.');
   if (implied) add('fix', 'The site treats browsing as consent', `“${implied.slice(0, 140)}”`, 'Act s.6(1)', 'Remove this line. Staying on a page is not a clear action to agree.');
   const ids = ['aadhaar', 'pan'].filter((k) => fields[k]);
-  if (ids.length) add('check', `The site asks for ${ids.map((k) => (k === 'pan' ? 'PAN' : 'Aadhaar')).join(' and ')}`, 'Collect it only if this specific purpose needs it.', 'Act s.6(1)', 'Remove it if you can fulfil the order without it.');
+  if (ids.length) add('check', `The site asks for ${ids.map((k) => (k === 'pan' ? 'PAN' : 'Aadhaar')).join(' and ')}`, { why: 'Collect it only if this specific purpose needs it.' }, 'Act s.6(1)', 'Remove it if you can fulfil the order without it.');
   const asked = Object.keys(fields).filter((k) => !ids.includes(k));
-  if (asked.length) add('check', `Forms ask for ${asked.map((k) => ({ dob: 'date of birth' }[k] || k)).join(', ')}`, 'Each form needs a notice saying what each item is used for.', 'Rule 3', 'Link the itemised notice beside the form, and ask separately for marketing.');
+  if (asked.length) add('check', `Forms ask for ${asked.map((k) => ({ dob: 'date of birth' }[k] || k)).join(', ')}`, { why: 'Each form needs a notice saying what each item is used for.' }, 'Rule 3', 'Link the itemised notice beside the form, and ask separately for marketing.');
   if (third.length) add('check', `${third.length} other outside service${third.length > 1 ? 's' : ''} we could not identify`, third.slice(0, 12).map((r) => r.host).join(', '), 'Rule 3', 'Decide what each one is for, so it can be listed and controlled.');
   if (!privacyLink) add('fix', 'No privacy policy link on the home page', '', 'Act s.5', 'Link it in the footer of every page.'); else add('ok', 'Privacy policy is linked', '', 'Act s.5');
   if (pages.some((p) => p.grievance)) add('ok', 'A grievance or privacy contact is mentioned', '', 'Act s.8(9), Rule 9'); else add('fix', 'No grievance or privacy contact found', `Checked ${pages.length} page${pages.length > 1 ? 's' : ''}.`, 'Act s.8(9), Rule 9', 'Publish who answers questions about personal data, and how to reach them.');
   if (!triprivacy) {
-    if (!any('replyTime')) add('check', 'No reply time for complaints found', 'You must publish how long you take. The limit is 90 days.', 'Rule 14', 'State your reply time next to the grievance contact.');
-    if (!any('rights')) add('check', 'No way to withdraw, correct or delete found', 'Customers must be told how to use their rights.', 'Act s.6(4), Rule 14', 'Publish a request page and link it in the footer.');
-    if (!any('board')) add('check', 'The Data Protection Board is not mentioned', 'A consent notice must say how to complain to the Board.', 'Act s.5(1), Rule 3', 'Add it to your notice.');
+    if (!any('replyTime')) add('check', 'No reply time for complaints found', { why: 'You must publish how long you take. The limit is 90 days.' }, 'Rule 14', 'State your reply time next to the grievance contact.');
+    if (!any('rights')) add('check', 'No way to withdraw, correct or delete found', { why: 'Customers must be told how to use their rights.' }, 'Act s.6(4), Rule 14', 'Publish a request page and link it in the footer.');
+    if (!any('board')) add('check', 'The Data Protection Board is not mentioned', { why: 'A consent notice must say how to complain to the Board.' }, 'Act s.5(1), Rule 3', 'Add it to your notice.');
   }
   if (any('kids') || fields.dob) add('check', 'Children may use this site', any('kids') ? 'The site mentions children or toys.' : 'A form asks for date of birth.', 'Act s.9, Rule 10', 'Under-18s need a parent’s verified consent, and must not be tracked or shown targeted ads.');
-  if (!triprivacy && !pages.some((p) => p.indic)) add('check', 'No Indian-language text found', 'Visitors must be able to choose English or any of the 22 Eighth Schedule languages for the notice.', 'Act s.5(3)', 'Offer the notice in Indian languages.');
+  if (!triprivacy && !pages.some((p) => p.indic)) add('check', 'No Indian-language text found', { why: 'Visitors must be able to choose English or any of the 22 Eighth Schedule languages for the notice.' }, 'Act s.5(3)', 'Offer the notice in Indian languages.');
   if (origin.protocol !== 'https:') add('fix', 'The site is not using HTTPS', '', 'Act s.8(5), Rule 6', 'Turn on a TLS certificate.');
   if (pages[0].chars < 200) add('check', 'The home page had very little text', 'The site may block automated visits, so this report could be incomplete.', '', 'Open the site yourself and compare.');
   const order = { fix: 0, check: 1, ok: 2 };

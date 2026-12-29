@@ -53,14 +53,40 @@ window.scanView = (address) => {
   } };
 };
 // Shows the live view inside `box`, resolves with the result, and always stops the clock.
-window.liveScan = async (box, id, address) => { const v = scanView(address); box.replaceChildren(v.el); try { return await runScan(id, v.event); } finally { v.stop(); } };
+window.liveScan = async (box, id, address) => { const v = scanView(address); let shot = null; box.replaceChildren(v.el); try { const result = await runScan(id, (e) => { shot = shot || e.shot; v.event(e); }); return { result, shot }; } finally { v.stop(); } };
 
-window.findings = (list) => h('ul', { className: 'findings' }, list.map((f) => h('li', {},
-  h('span', { className: 'tag ' + f.level }, { fix: 'Fix', check: 'Check', ok: 'Good' }[f.level]), h('b', { className: 't' }, f.title), h('span', { className: 'r' }, law(f.rule)),
-  f.detail && h('p', { className: 'd' }, f.detail), f.fix && h('p', { className: 'f' }, f.fix))));
-// "Act s.6(1), Rule 3" -> links to the section and rule text
-window.law = (text) => { if (!text) return null; const out = []; let kind = '';
-  const page = (n) => { const ch = n <= 3 ? 1 : n <= 10 ? 2 : n <= 15 ? 3 : n <= 17 ? 4 : n <= 26 ? 5 : n <= 28 ? 6 : n <= 32 ? 7 : n <= 34 ? 8 : 9; return `dpdpa2023/chapter-${ch}/section${n}.html`; };
-  text.split(', ').forEach((part, i) => { if (i) out.push(', '); if (/Rule/.test(part)) kind = 'r'; else kind = 's'; const n = Number(/\d+/.exec(part)[0]);
-    out.push(h('a', { href: 'https://www.dpdpa.com/' + (kind === 'r' ? `dpdparules/rule${n}.html` : page(n)), target: '_blank', rel: 'noopener' }, part)); });
-  return h('span', {}, out); };
+// "Act s.6(3), s.8(9), Rule 9" -> "DPDP Act, Sections 6(3) and 8(9); Rule 9"
+window.law = (text) => {
+  if (!text) return '';
+  const S = [], R = []; text.split(', ').forEach((p) => (/Rule/.test(p) ? R : S).push(p.replace(/^(Act )?(s\.|Rule )/, '')));
+  const say = (w, l) => (l.length ? `${w}${l.length > 1 ? 's' : ''}\u00a0${l.join(' and ')}` : '');
+  return S.length ? 'DPDP Act, ' + [say('Section', S), say('Rule', R)].filter(Boolean).join('; ') : 'DPDP ' + say('Rule', R);
+};
+
+// The scan report as a document: it reads the same on screen, on a phone, and as a PDF.
+const PURPOSE = { necessary: 'Running the site', functional: 'Chat, video and maps', analytics: 'Measuring site use', advertising: 'Ads', messaging: 'Offers and reminders', infra: 'Hosting and fonts' };
+const DATA = { device: 'device', location: 'IP address', pages: 'pages visited', purchases: 'products viewed', ids: 'cookie IDs', phone: 'mobile number', email: 'email', name: 'name', address: 'address', payment: 'payment details', chat: 'chat messages' };
+window.report = (r, shot, next) => {
+  const by = (l) => r.findings.filter((f) => f.level === l), fix = by('fix'), check = by('check'), ok = by('ok'), N = r.findings.length, s = (n) => (n === 1 ? '' : 's');
+  const verdict = fix.length ? `${fix.length} thing${s(fix.length)} to fix before 13 May 2027` : check.length ? `Nothing urgent found, ${check.length} thing${s(check.length)} to check` : 'No problems found in this scan';
+  const early = r.vendors.filter((v) => !['necessary', 'infra'].includes(v.purpose)), when = new Date(r.at).toLocaleString('en-IN', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+  const tidy = (u) => { try { const x = new URL(u); return x.hostname.replace(/^www\./, '') + (x.pathname === '/' ? '' : x.pathname); } catch { return u; } };
+  const group = (list, letter, title, about) => list.length ? h('section', { className: 'rsec' }, h('h3', {}, title), h('p', { className: 'dim' }, about), h('ol', { className: 'items' }, list.map((f, i) => h('li', {},
+    h('span', { className: 'no ' + f.level, 'aria-hidden': 'true' }, letter + (i + 1)), h('div', {}, h('h4', {}, f.title), h('dl', {}, f.detail && [h('dt', {}, 'What we saw'), h('dd', {}, f.detail)], f.why && [h('dt', {}, 'Why it matters'), h('dd', {}, f.why)], f.fix && [h('dt', {}, 'What to do'), h('dd', {}, f.fix)], f.rule && [h('dt', {}, 'Law'), h('dd', {}, law(f.rule))])))))) : null;
+  const services = [...r.vendors].sort((a, b) => (early.includes(b) - early.includes(a)) || (a.purpose === 'infra') - (b.purpose === 'infra'));
+  const seg = (cls, n) => n ? h('i', { className: cls, style: `flex:${n}` }) : null, tally = (cls, n, t) => h('div', { className: 'tally ' + cls }, h('b', {}, n), h('span', {}, t));
+  return h('article', { className: 'report', 'aria-label': 'Scan report for ' + r.domain },
+    h('header', { className: 'rhead' }, h('div', { className: 'brand' }, h('img', { src: '/favicon.svg', alt: '' }), 'TriPrivacy'), h('span', {}, 'DPDP Act website report')),
+    h('div', { className: 'rtop' }, h('div', {}, h('h2', {}, r.domain), h('p', { className: 'verdict' }, verdict), h('p', { className: 'dim' }, `Scanned on ${when} (IST), as a first-time visitor who had not clicked anything.`),
+      h('button', { className: 'btn quiet noprint', type: 'button', onclick: () => { const t = document.title; document.title = `DPDP report, ${r.domain}`; print(); document.title = t; } }, icon('file'), 'Save as PDF or print')),
+      shot && h('img', { className: 'shot', src: 'data:image/jpeg;base64,' + shot, alt: `Home page of ${r.domain} when scanned` })),
+    h('section', { className: 'rsum', 'aria-label': 'Summary' }, h('div', { className: 'segs', 'aria-hidden': 'true' }, seg('fix', fix.length), seg('check', check.length), seg('ok', ok.length)), h('div', { className: 'tallies' }, tally('fix', fix.length, 'to fix'), tally('check', check.length, 'to check'), tally('ok', ok.length, 'in place'), tally('', N, 'checks made'))),
+    group(fix, 'F', 'To fix', 'These are likely gaps against the Act or Rules.'), group(check, 'C', 'To check', 'A scan cannot decide these. Someone who knows the business should.'),
+    ok.length ? h('section', { className: 'rsec' }, h('h3', {}, 'In place'), h('ul', { className: 'oks' }, ok.map((f) => h('li', {}, icon('check'), h('span', {}, f.title, f.rule && h('small', {}, law(f.rule))))))) : null,
+    services.length ? h('section', { className: 'rsec' }, h('h3', {}, 'Services that received data'), h('p', { className: 'dim' }, early.length ? `${early.length} of ${services.length} loaded for a purpose that needs the visitor to agree first.` : 'None of these is a tracker that needs consent first.'),
+      h('table', { className: 'cards' }, h('thead', {}, h('tr', {}, ['Service', 'Used for', 'Data it usually gets', 'Before consent'].map((x) => h('th', {}, x)))), h('tbody', {}, services.map((v) => h('tr', {}, h('td', {}, v.name), h('td', { 'data-l': 'Used for' }, PURPOSE[v.purpose]), h('td', { 'data-l': 'Usually gets' }, v.data.map((d) => DATA[d]).join(', ')), h('td', { 'data-l': 'Before consent' }, early.includes(v) ? h('span', { className: 'tag fix' }, 'Should wait') : v.purpose === 'infra' ? 'Technical' : 'Needed')))))) : null,
+    r.cookies.length ? h('section', { className: 'rsec' }, h('h3', {}, 'Cookies set before any choice'), h('table', { className: 'cards' }, h('thead', {}, h('tr', {}, ['Cookie', 'Set for', 'Lasts'].map((x) => h('th', {}, x)))), h('tbody', {}, r.cookies.slice(0, 40).map((c) => h('tr', {}, h('td', {}, h('code', {}, c.name)), h('td', { 'data-l': 'Set for' }, c.domain), h('td', { 'data-l': 'Lasts' }, c.days ? `${c.days} day${s(c.days)}` : 'Until the browser closes')))))) : null,
+    h('section', { className: 'rsec' }, h('h3', {}, 'What we looked at'), h('ul', { className: 'plain' }, [...new Set(r.pages)].map((u) => h('li', {}, tidy(u)))),
+      h('p', { className: 'dim' }, 'This report covers only what loads in a browser on these pages. It cannot see your servers, contracts, staff access or apps. It is a starting point, not a compliance certificate or legal advice. The main duties under the Digital Personal Data Protection Act, 2023 and the DPDP Rules, 2025 begin on 13 May 2027.')),
+    next && h('div', { className: 'next noprint' }, next));
+};

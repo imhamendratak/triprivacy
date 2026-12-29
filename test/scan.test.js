@@ -11,6 +11,7 @@ test('scan finds trackers, the pre-ticked box, PAN and the missing notice', asyn
   for (const v of ['ga', 'meta', 'moengage', 'youtube', 'razorpay']) assert.ok(ids.includes(v), v + ' in ' + ids);
   const titles = r.findings.map((f) => f.title).join('\n');
   assert.match(titles, /ran before the visitor agreed/); assert.match(titles, /ticked in advance/); assert.match(titles, /asks for PAN/); assert.match(titles, /No consent notice found/);
+  assert.match(r.findings.find((f) => /treats browsing/.test(f.title)).detail, /^“By continuing/);
   assert.ok(r.pages.some((u) => u.endsWith('/privacy')) && !r.pages.some((u) => u.includes('tips')), 'reads the policy, not just any page about privacy');
   assert.match(titles, /two different things/); assert.match(titles, /treats browsing as consent/); assert.match(titles, /No reply time/); assert.match(titles, /Board is not mentioned/);
   shop.closeAllConnections(); shop.close();

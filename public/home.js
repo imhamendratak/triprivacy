@@ -17,9 +17,8 @@ $('scan').addEventListener('submit', async (e) => {
   try {
     const { id } = await api('POST', '/api/scan', { url: address });
     box.hidden = false; const run = liveScan(box, id, address.replace(/^https?:\/\//, '')); box.scrollIntoView();
-    const r = await run, n = (l) => r.findings.filter((f) => f.level === l).length;
-    box.replaceChildren(h('h2', {}, `${r.domain}: ${n('fix')} to fix, ${n('check')} to check`), h('p', { className: 'dim', style: 'margin-top:10px' }, `We looked at ${r.pages.length} page${r.pages.length > 1 ? 's' : ''}. A scan sees only what loads in the browser, so it is a starting point and not a compliance certificate.`),
-      findings(r.findings), h('div', { className: 'next' }, h('p', {}, h('b', {}, 'Your notice is ready to edit. '), 'We have filled it in with the services we found. The duties start on 13 May 2027.'), h('a', { className: 'btn', href: '/app?scan=' + id }, 'Add TriPrivacy to this site')));
+    const { result, shot } = await run;
+    box.replaceChildren(report(result, shot, [h('p', {}, h('b', {}, 'Your notice is ready to edit. '), 'We have filled it in with the services we found.'), h('a', { className: 'btn', href: '/app?scan=' + id }, 'Add TriPrivacy to this site')]));
     box.scrollIntoView();
   } catch (x) { box.hidden = true; msg.className = 'msg bad'; msg.textContent = x.message; msg.scrollIntoView({ block: 'center' }); }
   btn.disabled = false;
