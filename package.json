@@ -4,12 +4,17 @@
   "private": true,
   "description": "Consent notices, tracker blocking and consent records for Indian websites under the DPDP Act",
   "main": "src/server.js",
-  "engines": { "node": ">=22.13" },
-  "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.js",
-    "demo": "node --disable-warning=ExperimentalWarning demo/run.js",
-    "build:wordpress": "cd integrations/wordpress && zip -q -X -r ../../public/triprivacy-consent.zip triprivacy-consent",
-    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  "engines": {
+    "node": ">=22.13"
   },
-  "dependencies": { "playwright": "1.63.0" }
+  "scripts": {
+    "start": "node src/server.js",
+    "demo": "node demo/run.js",
+    "build:wordpress": "cd integrations/wordpress && zip -q -X -r ../../public/triprivacy-consent.zip triprivacy-consent",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "playwright": "1.63.0"
+  }
 }

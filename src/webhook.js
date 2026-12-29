@@ -24,21 +24,24 @@ module.exports = function webhooks(db, secret, { allowHosts = [], upstream = pro
   }
   let running = null;
   async function run() {
-    for (const j of db.prepare('SELECT * FROM outbox WHERE payload IS NOT NULL AND next<=? ORDER BY next LIMIT 50').all(Date.now())) {
-      try { await post(j.url, j.payload, j.site_id); db.prepare('DELETE FROM outbox WHERE id=?').run(j.id); } catch (e) {
+    for (const j of await db.all('SELECT * FROM outbox WHERE payload IS NOT NULL AND next<=? ORDER BY next LIMIT 50', Date.now())) {
+      // Claim it by moving its time forward, so two servers do not both send it.
+      if (!(await db.run('UPDATE outbox SET next=? WHERE id=? AND next=?', Date.now() + 60e3, j.id, j.next)).changes) continue;
+      try { await post(j.url, j.payload, j.site_id); await db.run('DELETE FROM outbox WHERE id=?', j.id); } catch (e) {
         const wait = WAITS[j.attempts]; // after the last try, forget the contact but keep the failure visible
-        db.prepare('UPDATE outbox SET attempts=attempts+1, next=?, error=?, payload=? WHERE id=?').run(Date.now() + (wait || 0), String(e.message).slice(0, 200), wait ? j.payload : null, j.id);
+        await db.run('UPDATE outbox SET attempts=attempts+1, next=?, error=?, payload=? WHERE id=?', Date.now() + (wait || 0), String(e.message).slice(0, 200), wait ? j.payload : null, j.id);
       }
     }
   }
   const flush = () => (running = running || run().catch((e) => console.error(e)).finally(() => { running = null; }));
   return {
     secretFor, flush,
-    send(site, event) {
+    // Tries once before we answer, because on Vercel nothing runs reliably after the answer is sent.
+    async send(site, event) {
       if (!site.config.webhookUrl) return;
-      db.prepare('INSERT INTO outbox(id,site_id,url,payload,attempts,next,created) VALUES(?,?,?,?,0,?,?)').run(crypto.randomUUID(), site.id, site.config.webhookUrl, JSON.stringify(event), Date.now(), Date.now());
-      setImmediate(flush);
+      await db.run('INSERT INTO outbox(id,site_id,url,payload,attempts,next,created) VALUES(?,?,?,?,0,?,?)', crypto.randomUUID(), site.id, site.config.webhookUrl, JSON.stringify(event), Date.now(), Date.now());
+      let timer; await Promise.race([flush(), new Promise((r) => { timer = setTimeout(r, 4000); })]); clearTimeout(timer);
     },
-    health: (siteId) => db.prepare('SELECT count(payload) waiting, count(*)-count(payload) failed, max(error) error FROM outbox WHERE site_id=?').get(siteId),
+    health: (siteId) => db.get('SELECT count(payload) waiting, count(*)-count(payload) failed, max(error) error FROM outbox WHERE site_id=?', siteId),
   };
 };

@@ -1,4 +1,5 @@
 'use strict';
+const { tempDb } = require('./helpers');
 const { describe, it: test } = require('node:test');
 const assert = require('node:assert');
 const { createShop } = require('../demo/shop');
@@ -15,7 +16,7 @@ test('scan finds trackers, the pre-ticked box, PAN and the missing notice', asyn
 });
 test('after install, the scan recognises TriPrivacy and names tags that still leak', async () => {
   const { createApp } = require('../src/server'); let api;
-  const app = createApp({ db: ':memory:', secret: 's', get publicUrl() { return api; }, allowHosts: ['localhost:1'] });
+  const app = await createApp({ db: tempDb(), secret: 's', get publicUrl() { return api; }, allowHosts: ['localhost:1'] });
   await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok)); const ap = app.server.address().port; api = `http://localhost:${ap}`;
   let cookie; const call = async (m, p, b) => { const r = await fetch(api + p, { method: m, headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) }, body: b && JSON.stringify(b) }); cookie = cookie || r.headers.get('set-cookie').split(';')[0]; return r.json(); };
   await call('POST', '/api/signup', { email: 'o@x.in', password: 'long enough pw' });

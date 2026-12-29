@@ -8,7 +8,8 @@ window.api = async (method, path, body) => {
   let r; try { r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) }); } catch { throw new Error('No connection. Check your internet and try again.'); }
   const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Please try again.'), { status: r.status }); return j;
 };
-window.waitScan = async (id) => { for (;;) { const s = await api('GET', '/api/scan/' + id); if (s.status === 'done') return s.result; if (s.status === 'failed') throw new Error(s.result.error); await new Promise((r) => setTimeout(r, 1200)); } };
+// The run request does the work and stays open; if it drops, we fall back to asking how the scan is going.
+window.waitScan = async (id) => { const run = await api('POST', `/api/scan/${id}/run`, {}).catch((e) => { if (e.status === 503 || e.status === 429) throw e; }); if (run && run.status === 'done') return run.result; for (;;) { const s = await api('GET', '/api/scan/' + id); if (s.status === 'done') return s.result; if (s.status === 'failed') throw new Error(s.result.error); await new Promise((r) => setTimeout(r, 2000)); } };
 window.busy = (text) => h('div', { className: 'busy', role: 'status' }, h('i'), text);
 window.findings = (list) => h('ul', { className: 'findings' }, list.map((f) => h('li', {},
   h('span', { className: 'tag ' + f.level }, { fix: 'Fix', check: 'Check', ok: 'Good' }[f.level]), h('b', { className: 't' }, f.title), h('span', { className: 'r' }, law(f.rule)),

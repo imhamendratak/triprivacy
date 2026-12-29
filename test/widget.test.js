@@ -1,4 +1,5 @@
 'use strict';
+const { tempDb } = require('./helpers');
 const test = require('node:test');
 const assert = require('node:assert');
 const { chromium } = require('playwright');
@@ -17,7 +18,7 @@ async function visitor(opt = {}) {
 
 test.before(async () => {
   const s0 = createShop(), port = await listen(s0); s0.close(); shopUrl = `http://localhost:${port}/`;
-  app = createApp({ db: ':memory:', secret: 'test', get publicUrl() { return api; }, allowHosts: [`localhost:${port}`] });
+  app = await createApp({ db: tempDb(), secret: 'test', get publicUrl() { return api; }, allowHosts: [`localhost:${port}`] });
   api = `http://localhost:${await listen(app.server)}`;
   browser = await chromium.launch();
   await call('POST', '/api/signup', { email: 'owner@example.in', password: 'correct horse battery' });
@@ -86,7 +87,7 @@ test('form opt-in starts empty, records the number as a hash, and can be withdra
   await Promise.all([v.page.waitForURL(/thanks/), v.page.getByRole('button', { name: 'Sign up' }).click()]); await v.page.waitForTimeout(400);
   const look = async (c) => (await call('POST', `/api/sites/${site.id}/lookup`, { contact: c })).body;
   assert.equal((await look('+91 98765-43210')).granted.messaging, true);
-  assert.ok(!JSON.stringify(app.db.prepare('SELECT * FROM consents').all()).includes('9876543210'));
+  assert.ok(!JSON.stringify((await app.db.all('SELECT * FROM consents'))).includes('9876543210'));
   await v.page.goto(`${api}/p/${site.key}`); await v.page.getByLabel('Withdraw my consent').check(); await v.page.getByLabel('Your name').fill('Asha'); await v.page.getByLabel('Mobile number or email', { exact: true }).fill('9876543210');
   await v.page.getByRole('button', { name: 'Send request' }).click(); await v.page.getByText(/TP-[0-9A-F]{10}/).waitFor();
   assert.equal((await look('9876543210')).granted.messaging, false);
@@ -106,10 +107,10 @@ test('the first screen names a contact, as section 6(3) asks', async () => {
   const v = await visitor(); await v.page.goto(shopUrl); await v.page.getByRole('dialog').getByText('Asha Rao').waitFor(); await v.ctx.close();
 });
 test('under 18: tracking stays off, nothing is sent to us, and the page code cannot override it', async () => {
-  const v = await visitor(), before = app.db.prepare('SELECT count(*) n FROM consents').get().n; await v.page.goto(shopUrl);
+  const v = await visitor(), before = (await app.db.get('SELECT count(*) n FROM consents')).n; await v.page.goto(shopUrl);
   await v.page.getByRole('button', { name: 'I am under 18' }).click(); await v.page.evaluate(() => window.TriPrivacy.set({ analytics: true, advertising: true }));
   await v.page.goto(shopUrl + 'products/kurta'); await v.page.waitForTimeout(400);
-  assert.equal(await v.page.getByRole('dialog').count(), 0); assert.deepEqual(v.track(), []); assert.equal(app.db.prepare('SELECT count(*) n FROM consents').get().n, before);
+  assert.equal(await v.page.getByRole('dialog').count(), 0); assert.deepEqual(v.track(), []); assert.equal((await app.db.get('SELECT count(*) n FROM consents')).n, before);
   await v.page.goto(shopUrl); assert.equal(await v.page.locator('.triprivacy-optin').count(), 0);
   await v.page.getByRole('button', { name: 'Privacy choices' }).click(); assert.equal(await v.page.getByRole('switch').count(), 0); assert.equal(await v.page.getByRole('button', { name: 'Allow all' }).count(), 0);
   await v.page.getByRole('button', { name: 'I am 18 or older' }).click(); await v.page.getByRole('button', { name: 'Allow all' }).waitFor();

@@ -63,6 +63,8 @@ async function scan(target, { allowHosts = [], upstream = process.env.HTTPS_PROX
   let browser, timer;
   const run = (async () => {
     browser = await chromium.launch({
+      executablePath: process.env.SCAN_BROWSER || undefined,
+      env: { PATH: process.env.PATH, HOME: '/tmp', LANG: 'en_IN.UTF-8' }, // never hand our secrets to a browser that opens strangers' sites
       proxy: { server: `http://127.0.0.1:${port}`, bypass: '<-loopback>' },
       args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic'],
     });

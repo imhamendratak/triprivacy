@@ -1,4 +1,5 @@
 'use strict';
+const { tempDb } = require('./helpers');
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
@@ -12,7 +13,7 @@ let app, api; const jar = {};
 const call = async (who, m, p, b, h = {}) => { const r = await fetch(api + p, { method: m, headers: { ...(b ? { 'Content-Type': 'application/json' } : {}), ...(jar[who] ? { cookie: jar[who] } : {}), ...h }, body: b && JSON.stringify(b) }); const c = r.headers.get('set-cookie'); if (c) jar[who] = c.split(';')[0]; return { status: r.status, body: await r.json().catch(() => null) }; };
 let site;
 test.before(async () => {
-  app = createApp({ db: ':memory:', secret: 's', publicUrl: 'https://triprivacy.test', scan: async () => ({}), allowHosts: ['localhost:39555'], webhookUpstream: null });
+  app = await createApp({ db: tempDb(), secret: 's', publicUrl: 'https://triprivacy.test', scan: async () => ({}), allowHosts: ['localhost:39555'], webhookUpstream: null });
   await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok)); api = 'http://127.0.0.1:' + app.server.address().port;
   await call('a', 'POST', '/api/signup', { email: 'a@x.in', password: 'long enough pw' }); await call('b', 'POST', '/api/signup', { email: 'b@x.in', password: 'long enough pw' });
   const { body } = await call('a', 'POST', '/api/sites', { url: 'https://www.shop.in/home' });
@@ -34,16 +35,25 @@ test('scanner cannot reach private networks', async () => {
   for (const url of ['http://127.0.0.1/', 'http://localhost:4000', 'file:///etc/passwd', 'http://a:b@shop.in']) assert.equal((await call('', 'POST', '/api/scan', { url })).status, 400, url);
 });
 test('consent intake checks origin, notice version, and strips the query string', async () => {
-  assert.equal((await post(rec())).status, 201); assert.equal(app.db.prepare('SELECT page FROM consents ORDER BY seq DESC').get().page, '/x');
+  assert.equal((await post(rec())).status, 201); assert.equal((await app.db.get('SELECT page FROM consents ORDER BY seq DESC')).page, '/x');
   assert.equal((await post(rec(), 'https://evil.in')).status, 403); assert.equal((await post(rec(), 'https://notshop.in')).status, 403); assert.equal((await post(rec(), undefined)).status, 201);
   assert.equal((await post(rec({ version: 'nope' }))).status, 400); assert.equal((await post(rec({ decisions: { necessary: true } }))).status, 400);
   const r = rec(); const x = await post(r), y = await post(r); assert.equal(x.body.hash, y.body.hash);
 });
-test('ledger refuses edits, and detects them if the guard is removed', () => {
-  const v = () => app.ledger.verify(site.id); assert.ok(v().ok);
-  assert.throws(() => app.db.exec("UPDATE consents SET action='grant'"), /append-only/); assert.throws(() => app.db.exec('DELETE FROM consents'), /append-only/);
-  app.db.exec('SAVEPOINT t; DROP TRIGGER consents_no_update'); app.db.exec(`UPDATE consents SET decisions='{"analytics":true,"advertising":true}' WHERE seq=(SELECT min(seq) FROM consents)`);
-  assert.equal(v().ok, false); app.db.exec('ROLLBACK TO t; RELEASE t'); assert.ok(v().ok);
+test('ledger refuses edits, and detects them if the guard is removed', async () => {
+  const v = () => app.ledger.verify(site.id); assert.ok((await v()).ok);
+  await assert.rejects(app.db.run("UPDATE consents SET action='grant'"), /append-only/); await assert.rejects(app.db.run('DELETE FROM consents'), /append-only/);
+  const guard = (await app.db.get("SELECT sql FROM sqlite_master WHERE name='consents_no_update'")).sql, first = await app.db.get('SELECT seq, decisions FROM consents ORDER BY seq LIMIT 1');
+  const set = (d) => app.db.run('UPDATE consents SET decisions=? WHERE seq=?', d, first.seq);
+  await app.db.run('DROP TRIGGER consents_no_update'); await set('{"analytics":true,"advertising":true}');
+  assert.equal((await v()).ok, false); await set(first.decisions); await app.db.run(guard); assert.ok((await v()).ok);
+});
+test('many consents at once, on two servers sharing a database, still make one unbroken chain', async () => {
+  const url = tempDb(), two = [await createApp({ db: url, secret: 's' }), await createApp({ db: url, secret: 's' })];
+  await two[0].db.run("INSERT INTO users VALUES('u','u@x.in','p',0)"); await two[0].db.run("INSERT INTO sites(id,key,user_id,domain,config,created) VALUES('s','k','u','a.in','{}',0)");
+  const add = (a) => a.ledger.append({ site_id: 's', id: uuid(), kind: 'visitor', subject: 'v', notice_version: 'n', wording_rev: 'w', lang: 'en', decisions: { analytics: true }, action: 'grant', page: '/' });
+  await Promise.all(Array.from({ length: 60 }, (_, i) => add(two[i % 2])));
+  const r = await two[0].ledger.verify('s'); assert.deepEqual([r.ok, r.count], [true, 60]);
 });
 test('one account cannot see or change another account\'s site', async () => {
   for (const [m, p, b] of [['GET', ''], ['PATCH', '', { business: 'x' }], ['GET', '/records'], ['GET', '/requests'], ['POST', '/key'], ['POST', '/lookup', { contact: '9876543210' }], ['POST', '/scan', {}], ['GET', '/records.csv']]) { assert.equal((await call('b', m, `/api/sites/${site.id}${p}`, b)).status, 404, p); assert.equal((await call('', m, `/api/sites/${site.id}${p}`, b)).status, 401, p); }
@@ -80,19 +90,19 @@ test('a withdrawal reaches the webhook, signed, and the contact is then forgotte
   for (let i = 0; i < 40 && !got.length; i++) await new Promise((r) => setTimeout(r, 50));
   const p = JSON.parse(got[0].b), [, t, v1] = /^t=(\d+),v1=(\w+)$/.exec(got[0].sig); assert.equal(p.event, 'consent.withdrawn'); assert.equal(p.contact, '+919876543210'); assert.equal(p.decisions.messaging, false);
   assert.equal(v1, nodeCrypto.createHmac('sha256', s.webhook.secret).update(`${t}.${got[0].b}`).digest('hex'));
-  await new Promise((r) => setTimeout(r, 100)); assert.equal(app.db.prepare('SELECT count(*) n FROM outbox').get().n, 0);
+  await new Promise((r) => setTimeout(r, 100)); assert.equal((await app.db.get('SELECT count(*) n FROM outbox')).n, 0);
   hook.closeAllConnections(); hook.close(); await call('a', 'PATCH', cfg, { webhookUrl: '' });
 });
 test('a nomination needs the nominee, and closed requests lose personal details after a year', async () => {
   const p = `/v1/${site.key}/requests`, base = { type: 'nominate', name: 'Rao', contact: 'rao@x.in' }; assert.equal((await call('', 'POST', p, base)).status, 400);
   assert.equal((await call('', 'POST', p, { ...base, nomineeName: 'Meera', nomineeContact: '9812345678' })).status, 201);
-  const row = () => app.db.prepare("SELECT * FROM requests WHERE type='nominate'").get(); assert.match(row().details, /Meera, \+919812345678/);
-  await call('a', 'PATCH', `/api/sites/${site.id}/requests/${row().id}`, { status: 'closed' });
-  app.housekeeping(); assert.equal(row().contact, 'rao@x.in'); app.housekeeping(Date.now() + 366 * 86400e3); assert.equal(row().contact, ''); assert.equal(row().details, '');
+  const row = async () => (await app.db.get("SELECT * FROM requests WHERE type='nominate'")); assert.match((await row()).details, /Meera, \+919812345678/);
+  await call('a', 'PATCH', `/api/sites/${site.id}/requests/${(await row()).id}`, { status: 'closed' });
+  await app.housekeeping(); assert.equal((await row()).contact, 'rao@x.in'); await app.housekeeping(Date.now() + 366 * 86400e3); assert.equal((await row()).contact, ''); assert.equal((await row()).details, '');
 });
 test('breach records belong to one account, and contact details of each notice are kept as proof', async () => {
   const p = `/api/sites/${site.id}/breaches`; for (const w of ['a', 'b']) { delete jar[w]; await call(w, 'POST', '/api/login', { email: w + '@x.in', password: 'long enough pw' }); }
   assert.equal((await call('a', 'POST', p, { aware: Date.now() + 864e5 })).status, 400); const { body } = await call('a', 'POST', p, { aware: Date.now(), data: { what: 'Laptop lost', extra: 'x' } });
   assert.equal((await call('a', 'GET', p)).body[0].data.what, 'Laptop lost'); assert.equal((await call('b', 'GET', p)).status, 404); assert.equal((await call('b', 'PATCH', `${p}/${body.id}`, { closed: true })).status, 404);
-  await call('a', 'PATCH', '/api/sites/' + site.id, { contactName: 'New Person' }); assert.match(app.db.prepare('SELECT details FROM notice_details ORDER BY seq DESC').get().details, /New Person/);
+  await call('a', 'PATCH', '/api/sites/' + site.id, { contactName: 'New Person' }); assert.match((await app.db.get('SELECT details FROM notice_details ORDER BY seq DESC')).details, /New Person/);
 });

@@ -3,3 +3,5 @@ data
 .git
 test
 demo
+.vercel
+*.log

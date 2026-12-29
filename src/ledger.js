@@ -21,10 +21,23 @@ function normaliseContact(raw) {
 }
 
 module.exports = function ledger(db, secret) {
-  const last = db.prepare('SELECT hash FROM consents WHERE site_id=? ORDER BY seq DESC LIMIT 1');
-  const exists = db.prepare('SELECT * FROM consents WHERE site_id=? AND id=?');
-  const insert = db.prepare(`INSERT INTO consents(site_id,id,ts,kind,subject,notice_version,wording_rev,lang,decisions,action,page,prev_hash,hash)
-    VALUES(:site_id,:id,:ts,:kind,:subject,:notice_version,:wording_rev,:lang,:decisions,:action,:page,:prev_hash,:hash)`);
+  const INSERT = `INSERT INTO consents(site_id,id,ts,kind,subject,notice_version,wording_rev,lang,decisions,action,page,prev_hash,hash)
+    VALUES(:site_id,:id,:ts,:kind,:subject,:notice_version,:wording_rev,:lang,:decisions,:action,:page,:prev_hash,:hash)`;
+  const queue = new Map(); // one append at a time per site within this server; other servers are handled by the unique index
+  async function append(rec) {
+    for (let i = 0; i < 25; i++) {
+      const dup = await db.get('SELECT * FROM consents WHERE site_id=? AND id=?', rec.site_id, rec.id); // client retries are idempotent
+      if (dup) return dup;
+      const last = await db.get('SELECT hash FROM consents WHERE site_id=? ORDER BY seq DESC LIMIT 1', rec.site_id);
+      const r = { ...rec, ts: Date.now(), decisions: JSON.stringify(rec.decisions), prev_hash: last ? last.hash : GENESIS };
+      r.hash = digest(r);
+      try { await db.run(INSERT, r); return r; } catch (e) {
+        if (!/UNIQUE constraint/i.test(e.message)) throw e; // someone else added a record first: read the new end and try again
+        await new Promise((ok) => setTimeout(ok, Math.random() * 30 * (i + 1)));
+      }
+    }
+    throw new Error('ledger is too busy');
+  }
   return {
     // Keyed hash, scoped to the site: the same phone number cannot be linked across two businesses.
     subjectFor(siteId, contact) {
@@ -32,31 +45,31 @@ module.exports = function ledger(db, secret) {
       return c && 'c_' + crypto.createHmac('sha256', secret).update(siteId + '\n' + c).digest('hex').slice(0, 40);
     },
     append(rec) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const dup = exists.get(rec.site_id, rec.id); // client retries are idempotent
-        if (dup) { db.exec('COMMIT'); return dup; }
-        const r = { ...rec, ts: Date.now(), decisions: JSON.stringify(rec.decisions) };
-        r.prev_hash = (last.get(rec.site_id) || { hash: GENESIS }).hash;
-        r.hash = digest(r);
-        insert.run(r);
-        db.exec('COMMIT');
-        return r;
-      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      const next = (queue.get(rec.site_id) || Promise.resolve()).catch(() => {}).then(() => append(rec));
+      queue.set(rec.site_id, next);
+      const done = () => { if (queue.get(rec.site_id) === next) queue.delete(rec.site_id); };
+      next.then(done, done);
+      return next;
     },
-    verify(siteId) {
+    async* records(siteId) {
+      for (let seq = 0; ;) {
+        const rows = await db.all('SELECT * FROM consents WHERE site_id=? AND seq>? ORDER BY seq LIMIT 1000', siteId, seq);
+        yield* rows; if (rows.length < 1000) return; seq = rows[rows.length - 1].seq;
+      }
+    },
+    async verify(siteId) {
       let prev = GENESIS, count = 0;
-      for (const r of db.prepare('SELECT * FROM consents WHERE site_id=? ORDER BY seq').iterate(siteId)) {
+      for await (const r of this.records(siteId)) {
         if (r.prev_hash !== prev || digest(r) !== r.hash) return { ok: false, count, brokenAt: r.id };
         prev = r.hash; count++;
       }
       return { ok: true, count, head: prev };
     },
     // Current state = latest record per purpose wins.
-    status(siteId, contact) {
+    async status(siteId, contact) {
       const subject = this.subjectFor(siteId, contact);
       if (!subject) return null;
-      const history = db.prepare('SELECT id,ts,action,decisions,notice_version,lang,page FROM consents WHERE site_id=? AND subject=? ORDER BY seq').all(siteId, subject)
+      const history = (await db.all('SELECT id,ts,action,decisions,notice_version,lang,page FROM consents WHERE site_id=? AND subject=? ORDER BY seq', siteId, subject))
         .map((r) => ({ ...r, decisions: JSON.parse(r.decisions) }));
       return { granted: Object.assign({}, ...history.map((r) => r.decisions)), history };
     },

@@ -56,7 +56,8 @@ Choices worth knowing about:
 ## Withdrawal webhook
 
 Set an https address under Notice. When someone withdraws through a form, your API or the privacy page, TriPrivacy posts
-`{"event":"consent.withdrawn","contact":"+91…","decisions":{…},"recordId":"…","at":"…"}` and retries for about three days.
+`{"event":"consent.withdrawn","contact":"+91…","decisions":{…},"recordId":"…","at":"…"}` and tries again if that fails: every 30 seconds or so on your own
+server, once a day on Vercel, for about three days.
 Check `X-TriPrivacy-Signature: t=…,v1=…`: `v1` is the HMAC-SHA256 of `t + "." + body`, using the secret shown in the dashboard.
 Choices made on the consent notice itself are not sent, because those visitors are anonymous.
 
@@ -73,20 +74,33 @@ add the purpose. "Check my site" lists the ones it finds. The WordPress plugin d
 Purposes: `functional`, `analytics`, `advertising`, `messaging`. In page code: `TriPrivacy.has('analytics')`, `TriPrivacy.open()`,
 and the `triprivacy:consent` event. Any element with `data-triprivacy-open` opens the choices.
 
-## Going live
+## Going live on Vercel
+
+Vercel builds `Dockerfile.vercel` and runs it in Mumbai (`vercel.json`). It has no disk, so data lives in Turso, a hosted SQLite.
+
+1. In Vercel, import this repository as a new project.
+2. In the project, open Storage and add **Turso Cloud** with a Mumbai database. It sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+3. Add `TRIPRIVACY_SECRET` and `CRON_SECRET` (long random values), and `PUBLIC_URL` if you use your own domain.
+4. Redeploy.
+
+Vercel's free Hobby plan is for personal, non-commercial use. Move to Pro before you take customers.
+
+On any other server: `docker build -f Dockerfile.vercel -t triprivacy .`, then run it with a volume on `/data` and port 80 behind https.
 
 | Variable | Meaning |
 | --- | --- |
-| `PUBLIC_URL` | Public https address. It goes into every install snippet, so set it first |
-| `DATA_DIR` | Database and secret. Back up both |
-| `TRIPRIVACY_SECRET` | Optional. Overrides the generated secret. If it is lost, lookups by phone or email stop working |
-| `TRUST_PROXY=1` | Set when behind exactly one reverse proxy, so rate limits see the real visitor |
+| `PUBLIC_URL` | Public https address. It goes into every install snippet. On Vercel it defaults to the project's own address |
+| `TRIPRIVACY_SECRET` | Protects phone and email lookups. Never change it after launch: every earlier lookup would stop working |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Hosted database. Without them, a file in `DATA_DIR` is used |
+| `CRON_SECRET` | Lets Vercel run the daily clean-up and webhook retries at `/api/cron` |
+| `DATA_DIR` | Where the local database and generated secret live, when there is a disk. Back it up |
+| `TRUST_PROXY=1` | Set when behind exactly one reverse proxy, so rate limits see the real visitor. Automatic on Vercel |
 | `SCAN_ALLOW_HOSTS` | Private `host:port` pairs the scanner may open. Development only |
 
-The Dockerfile has not been built yet. SQLite suits one server; move to Postgres before running several.
+The scanner's browser runs as a separate user that cannot read the server's secrets (`docker/browser.sh`).
 
-If this server is down, shops still work but their trackers are **not** blocked, because the script never arrives. Put a CDN
-in front of `/w/` and monitor uptime.
+If this server is down, shops still work but their trackers are **not** blocked, because the script never arrives. Vercel's CDN
+keeps serving a recent copy for up to a day. Elsewhere, put a CDN in front of `/w/`. Monitor uptime either way.
 
 ## Not built yet
 
