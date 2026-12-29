@@ -100,7 +100,8 @@ async function scan(target, { allowHosts = [], upstream = process.env.HTTPS_PROX
     if (home.status >= 400) throw new Error(`The site answered with an error (${home.status}). It may be blocking automated visits.`);
     const origin = new URL(home.url), own = siteOf(origin.hostname);
     const internal = home.links.filter((l) => { try { const u = new URL(l.href); return /^https?:$/.test(u.protocol) && u.hostname.replace(/^www\./, '') === origin.hostname.replace(/^www\./, ''); } catch { return false; } });
-    const privacyLink = home.links.find((l) => PRIVACY.test(l.text) || PRIVACY.test(l.href));
+    // Prefer the link that is clearly the policy over any other page with "privacy" in its name.
+    const privacyLink = [(l) => /^(our )?privacy( (policy|notice|statement))?$/i.test(l.text.trim()), (l) => /privacy[-_ ]?(policy|notice|statement)(\.\w+)?\/?([?#]|$)/i.test(l.href), (l) => PRIVACY.test(l.text) || PRIVACY.test(l.href)].map((f) => home.links.find(f)).find(Boolean);
     const queue = [];
     if (privacyLink && internal.includes(privacyLink)) queue.push(privacyLink.href);
     for (const re of PAGE_HINTS) { const l = internal.find((x) => re.test(new URL(x.href).pathname) && !/log-?out/i.test(x.href)); if (l && !queue.includes(l.href)) queue.push(l.href); }
