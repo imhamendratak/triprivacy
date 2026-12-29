@@ -23,6 +23,8 @@ site" re-scans :4101, which stays uninstalled on purpose.)
 npm test
 ```
 
+Company details, the shared header and the footer are in `src/pages.js`. The price is in `public/pricing.html` and once on the home page.
+
 ## How it fits together
 
 | Part | File |
@@ -96,6 +98,7 @@ On any other server: `docker build -f Dockerfile.vercel -t triprivacy .`, then r
 | `TRIPRIVACY_SECRET` | Protects phone and email lookups. Never change it after launch: every earlier lookup would stop working |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Hosted database. Without them, a file in `DATA_DIR` is used |
 | `CRON_SECRET` | Lets Vercel run the daily clean-up and webhook retries at `/api/cron` |
+| `RESEND_API_KEY`, `MAIL_FROM` | Switch on password reset by email, through [Resend](https://resend.com). `MAIL_FROM` looks like `TriPrivacy <no-reply@yourdomain.in>`, and the domain must be verified there. Until then, people use their recovery code |
 | `DATA_DIR` | Where the local database and generated secret live, when there is a disk. Back it up |
 | `TRUST_PROXY=1` | Set when behind exactly one reverse proxy, so rate limits see the real visitor. Automatic on Vercel |
 | `SCAN_ALLOW_HOSTS` | Private `host:port` pairs the scanner may open. Development only |
@@ -109,7 +112,7 @@ keeps serving a recent copy for up to a day. Elsewhere, put a CDN in front of `/
 
 - Verified parental consent for accounts of under-18s (s.9(1), Rule 10), for example through DigiLocker. Tracking is blocked, but that check is not done.
 - The other 10 Eighth Schedule languages (Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Nepali, Sanskrit, Santali, Sindhi). All non-English text is a machine draft that needs a fluent reader.
-- Identity check (OTP) on customer requests, email alerts, password reset, team accounts, billing.
+- Identity check (OTP) on customer requests, email alerts, confirming a new account's email, team accounts, online payment, deleting an account from the dashboard.
 - Ready-made connectors for MoEngage, CleverTap, WhatsApp tools and similar. The webhook is generic, so someone has to connect it.
 - Sending breach reports or customer notices. TriPrivacy writes the drafts; people send them.
 - Deleting old consent records. They are kept as proof with no end date; decide a period with your lawyer.

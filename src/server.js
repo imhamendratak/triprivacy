@@ -13,6 +13,8 @@ const { BY_ID, PURPOSES, DATA_ITEMS, matchRule } = require('./vendors');
 const { privacyCentre } = require('./centre');
 const { readiness, OPTIONAL } = require('./law');
 const makeWebhooks = require('./webhook');
+const makeMailer = require('./mail');
+const { COMPANY, fill } = require('./pages');
 const scrypt = promisify(crypto.scrypt);
 const ROOT = path.join(__dirname, '..');
 const DAY = 86400e3;
@@ -44,6 +46,7 @@ async function createApp(opt = {}) {
   const ledger = makeLedger(db, secret);
   const hooks = makeWebhooks(db, secret, { allowHosts, ...(opt.webhookUpstream !== undefined ? { upstream: opt.webhookUpstream } : {}) });
   await db.run('INSERT OR IGNORE INTO wording VALUES(?,?,?)', REV, JSON.stringify(LANGS), Date.now());
+  const mail = makeMailer(opt.mail), pause = opt.resetPause ?? 2000;
   const widgetSrc = fs.readFileSync(path.join(ROOT, 'widget/widget.js'), 'utf8');
 
   /* ---------- helpers ---------- */
@@ -127,10 +130,24 @@ async function createApp(opt = {}) {
   const DUMMY = 'x:' + '0'.repeat(128);
   async function checkPw(pw, stored) { const h = await hashPw(pw, stored.split(':')[0]); return h.length === stored.length && crypto.timingSafeEqual(Buffer.from(h), Buffer.from(stored)); }
   const cookieFlags = () => `; Path=/; HttpOnly; SameSite=Lax${publicUrl().startsWith('https') ? '; Secure' : ''}`;
-  async function login(res, userId, email) {
+  async function login(res, userId, email, extra = {}) {
     const tok = id(32); await db.run('DELETE FROM sessions WHERE expires<?', Date.now());
     await db.run('INSERT INTO sessions VALUES(?,?,?)', sha(tok), userId, Date.now() + 14 * DAY);
-    send(res, 200, { email }, { 'Set-Cookie': `tp_session=${tok}; Max-Age=${14 * 86400}${cookieFlags()}` });
+    send(res, 200, { email, ...extra }, { 'Set-Cookie': `tp_session=${tok}; Max-Age=${14 * 86400}${cookieFlags()}` });
+  }
+  const goodPw = (pw) => { if (pw.length < 10 || pw.length > 200) throw new Fail(400, 'Use a password with at least 10 characters.'); return pw; };
+  // 80 random bits, in letters that are hard to misread. Only a hash is kept.
+  const plainCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  async function newRecoveryCode(userId) {
+    const code = [...crypto.randomBytes(16)].map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b & 31]).join('').replace(/(.{4})(?=.)/g, '$1-');
+    await db.run('INSERT INTO recovery VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash, created=excluded.created', userId, sha(plainCode(code)), Date.now());
+    return code;
+  }
+  // A new password ends every session and every unused reset link.
+  async function setPassword(userId, email, pw) {
+    await db.run('UPDATE users SET pass=? WHERE id=?', await hashPw(pw), userId);
+    await db.run('DELETE FROM sessions WHERE user_id=?', userId); await db.run('DELETE FROM resets WHERE user_id=?', userId);
+    if (mail.ready) await mail.send(email, 'Your TriPrivacy password was changed', `The password for your TriPrivacy account was just changed, and every device was signed out.\n\nIf this was not you, write to ${COMPANY.email} straight away.`).catch((e) => console.error(e.message));
   }
   const sessionTok = (req) => (/(?:^|;\s*)tp_session=([\w-]+)/.exec(req.headers.cookie || '') || [])[1];
   async function user(req) {
@@ -215,11 +232,11 @@ async function createApp(opt = {}) {
     await limit(req, 'auth', 20, 10 * 60e3);
     const b = await body(req), email = String(b.email || '').trim().toLowerCase(), pw = String(b.password || '');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) throw new Fail(400, 'Enter a valid email address.');
-    if (pw.length < 10 || pw.length > 200) throw new Fail(400, 'Use a password with at least 10 characters.');
+    goodPw(pw);
     if (await db.get('SELECT 1 FROM users WHERE email=?', email)) throw new Fail(409, 'That email already has an account. Log in instead.');
     const pass = await hashPw(pw), uid = id();
     try { await db.run('INSERT INTO users VALUES(?,?,?,?)', uid, email, pass, Date.now()); } catch { throw new Fail(409, 'That email already has an account. Log in instead.'); }
-    await login(res, uid, email);
+    await login(res, uid, email, { recoveryCode: await newRecoveryCode(uid) });
   });
   on('POST', '/api/login', async (req, res) => {
     await limit(req, 'auth', 20, 10 * 60e3);
@@ -228,9 +245,40 @@ async function createApp(opt = {}) {
     if (!u || !ok) throw new Fail(401, 'Wrong email or password.');
     await login(res, u.id, u.email);
   });
+  // Always the same answer after the same wait, so nobody can use this to find out who has an account.
+  on('POST', '/api/forgot', async (req, res) => {
+    await limit(req, 'forgot', 5, 60 * 60e3);
+    if (!mail.ready) throw new Fail(503, 'Reset by email is not switched on yet. Use your recovery code instead.');
+    const email = String((await body(req)).email || '').trim().toLowerCase(), wait = new Promise((r) => setTimeout(r, pause));
+    const work = (async () => {
+      const u = await db.get('SELECT id FROM users WHERE email=?', email); if (!u) return;
+      const tok = id(32); await db.run('DELETE FROM resets WHERE user_id=?', u.id);
+      await db.run('INSERT INTO resets VALUES(?,?,?)', sha(tok), u.id, Date.now() + 3600e3);
+      await mail.send(email, 'Reset your TriPrivacy password', `Someone asked to reset the password for your TriPrivacy account.\n\nChoose a new password here. The link works once, for one hour:\n${publicUrl()}/app#/reset/${tok}\n\nIf this was not you, ignore this email. Your password has not changed.`);
+    })().catch((e) => console.error(e.message));
+    await Promise.all([wait, Promise.race([work, wait])]); send(res, 200, { ok: true });
+  });
+  on('POST', '/api/reset', async (req, res) => {
+    await limit(req, 'auth', 20, 10 * 60e3);
+    const b = await body(req), pw = goodPw(String(b.password || ''));
+    const r = await db.get('DELETE FROM resets WHERE token_hash=? AND expires>? RETURNING user_id', sha(String(b.token || '')), Date.now());
+    if (!r) throw new Fail(400, 'This link has expired or was already used. Ask for a new one.');
+    const u = await db.get('SELECT id,email FROM users WHERE id=?', r.user_id); await setPassword(u.id, u.email, pw); await login(res, u.id, u.email);
+  });
+  on('POST', '/api/recover', async (req, res) => {
+    await limit(req, 'recover', 10, 60 * 60e3);
+    const b = await body(req), pw = goodPw(String(b.password || ''));
+    const u = await db.get('SELECT u.id, u.email FROM users u JOIN recovery r ON r.user_id=u.id WHERE u.email=? AND r.code_hash=?', String(b.email || '').trim().toLowerCase(), sha(plainCode(b.code)));
+    if (!u) throw new Fail(400, 'That email and recovery code do not match.');
+    await setPassword(u.id, u.email, pw); await login(res, u.id, u.email, { recoveryCode: await newRecoveryCode(u.id) }); // each code works once
+  });
+  // From the account page. Both ask for the current password, so an unlocked laptop is not enough.
+  const confirmPw = async (req, b) => { await limit(req, 'auth', 20, 10 * 60e3); const me = await user(req), u = await db.get('SELECT * FROM users WHERE id=?', me.id); if (!(await checkPw(String(b.current || '').slice(0, 200), u.pass))) throw new Fail(400, 'Your current password is not right.'); return u; };
+  on('POST', '/api/password', async (req, res) => { const b = await body(req), pw = goodPw(String(b.password || '')), u = await confirmPw(req, b); await setPassword(u.id, u.email, pw); await login(res, u.id, u.email); });
+  on('POST', '/api/recovery', async (req, res) => { const u = await confirmPw(req, await body(req)); send(res, 200, { recoveryCode: await newRecoveryCode(u.id) }); });
   on('POST', '/api/logout', async (req, res) => { const t = sessionTok(req); if (t) await db.run('DELETE FROM sessions WHERE token_hash=?', sha(t)); send(res, 200, {}, { 'Set-Cookie': `tp_session=; Max-Age=0${cookieFlags()}` }); });
-  on('GET', '/api/me', async (req, res) => { const u = await user(req); send(res, 200, { email: u.email }); });
-  on('GET', '/api/meta', async (req, res) => send(res, 200, { langs: Object.entries(LANGS).map(([code, l]) => ({ code, name: l.name, dir: l.dir, reviewed: l.reviewed })), missing: MISSING, purposes: PURPOSES.map((k) => ({ key: k, label: LANGS.en.s['p_' + k], about: LANGS.en.s['d_' + k] })), data: DATA_ITEMS.map((k) => ({ key: k, label: LANGS.en.s['x_' + k] })) }));
+  on('GET', '/api/me', async (req, res) => { const u = await user(req), r = await db.get('SELECT created FROM recovery WHERE user_id=?', u.id); send(res, 200, { email: u.email, recovery: r ? r.created : null }); });
+  on('GET', '/api/meta', async (req, res) => send(res, 200, { mail: mail.ready, contact: COMPANY.email, langs: Object.entries(LANGS).map(([code, l]) => ({ code, name: l.name, dir: l.dir, reviewed: l.reviewed })), missing: MISSING, purposes: PURPOSES.map((k) => ({ key: k, label: LANGS.en.s['p_' + k], about: LANGS.en.s['d_' + k] })), data: DATA_ITEMS.map((k) => ({ key: k, label: LANGS.en.s['x_' + k] })) }));
   on('GET', '/api/preview', async (req, res) => send(res, 200, Object.fromEntries(Object.entries(LANGS).map(([c, l]) => [c, { name: l.name, dir: l.dir, s: l.s }])), { 'Cache-Control': 'public, max-age=3600' }));
 
   on('GET', '/api/sites', async (req, res) => { const u = await user(req); send(res, 200, await Promise.all((await db.all('SELECT * FROM sites WHERE user_id=? ORDER BY created', u.id)).map(async (s) => { s.config = cleanConfig(JSON.parse(s.config), s.domain); const v = await siteView(s); return { id: v.id, domain: v.domain, business: v.config.business, installed: v.installed, openRequests: v.openRequests, unsorted: v.config.vendors.filter((x) => x.purpose === 'unsorted').length }; }))); });
@@ -345,21 +393,23 @@ async function createApp(opt = {}) {
     res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Notice preview</title><script src="/preview.js"></script><script src="/w/${p.key}.js?t=${Date.now()}"></script></head><body style="margin:0;background:#e9eeec"></body></html>`);
   });
 
+  on('GET', '/.well-known/security.txt', async (req, res) => { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' }); res.end(`Contact: mailto:${COMPANY.email}\nExpires: ${new Date(Date.now() + 180 * DAY).toISOString()}\nPolicy: ${COMPANY.site}/responsible-disclosure\nPreferred-Languages: en, hi\n`); });
+
   /* ---------- static ---------- */
   const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
   const html = (res, s) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Cache-Control': 'no-cache' }); res.end(s); };
   const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.zip': 'application/zip' };
   function statics(p, res) {
-    const f = { '/': 'index.html', '/app': 'app.html' }[p] || p.slice(1);
+    const f = { '/': 'index.html', '/app': 'app.html', '/pricing': 'pricing.html', '/security': 'security.html', '/privacy': 'privacy.html' }[p] || p.slice(1);
     if (!/^[\w-]+(\/[\w-]+)?\.(html|css|js|woff2|svg|zip)$/.test(f)) return false;
     const full = path.join(ROOT, 'public', f); if (!fs.existsSync(full)) return false;
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)], 'Content-Security-Policy': CSP, 'Cache-Control': f.endsWith('.woff2') ? 'public, max-age=31536000' : 'no-cache', 'Vercel-CDN-Cache-Control': 'max-age=86400' });
-    res.end(fs.readFileSync(full)); return true;
+    res.end(f.endsWith('.html') ? fill(fs.readFileSync(full, 'utf8')) : fs.readFileSync(full)); return true;
   }
 
   // Rule 8(3): keep for a year, then erase. Closed requests lose their personal details, and access logs are dropped.
   async function housekeeping(now = Date.now()) {
-    await db.run('DELETE FROM hits WHERE reset<?', now);
+    await db.run('DELETE FROM hits WHERE reset<?', now); await db.run('DELETE FROM resets WHERE expires<?', now);
     await db.run("UPDATE requests SET name='Erased', contact='', details='', note='' WHERE status='closed' AND closed<? AND contact<>''", now - 365 * DAY);
     await db.run('DELETE FROM access_log WHERE ts<?', now - 365 * DAY); await db.run('DELETE FROM sessions WHERE expires<?', now);
     await db.run('DELETE FROM scans WHERE site_id IS NULL AND created<?', now - 30 * DAY); await db.run('DELETE FROM outbox WHERE payload IS NULL AND created<?', now - 30 * DAY);

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Security | TriPrivacy</title>
+<meta name="description" content="How TriPrivacy protects your account and your customers’ data, and who runs it.">
+<meta name="theme-color" content="#0b5d4b">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+{{header}}
+<main id="main">
+
+<section class="hero"><div class="wrap solo"><h1>How we protect your data</h1><p class="lede">You trust us with proof of your customers’ choices. Here is what we do to keep it safe, in plain words.</p></div></section>
+<section class="sec"><div class="wrap"><dl class="facts2"><div><dt>Your password</dt><dd>Stored only in scrambled form (scrypt, with its own random salt). We cannot read it, and staff will never ask for it.</dd></div><div><dt>Your customers’ numbers and emails</dt><dd>In consent records they are kept as keyed hashes, different for each business. A request sent from your privacy page does keep the contact, because you have to reply. It is erased a year after you close the request.</dd></div><div><dt>What a consent record holds</dt><dd>The choice, the notice shown, the language, the page and the time. We do not record the visitor’s IP address or a browser fingerprint in it.</dd></div><div><dt>Proof that nothing was changed</dt><dd>Records can be added but not edited or deleted, and each one is sealed to the one before. A later change breaks the chain, and your dashboard says so.</dd></div><div><dt>Who looked</dt><dd>Your dashboard lists who opened, searched or downloaded your records, and when. We keep that list for a year.</dd></div><div><dt>The scanner</dt><dd>It opens websites we do not control, so its browser runs as a separate user that cannot reach our database or keys. Pictures of the page are shown to you and never stored.</dd></div><div><dt>Guessing and abuse</dt><dd>Sign-in, password reset, scans and customer requests are limited, so nobody can try thousands of times.</dd></div><div><dt>Where it runs</dt><dd>The app runs on Vercel in Mumbai, with a hosted Turso database. Every connection uses HTTPS.</dd></div></dl></div></section>
+<section class="sec alt"><div class="wrap duo"><div><h2>Who runs TriPrivacy</h2><p>{{name}} is a private cyber security company in New Delhi. It tests applications and networks for security weaknesses, investigates incidents, and audits businesses against the DPDP Act.</p><p><a href="{{site}}/trust">See the company’s credentials</a></p></div>
+<address><p><b>{{name}}</b><br>{{address}}</p><p><a href="mailto:{{email}}">{{email}}</a><br><a href="tel:+918849440989">{{phone}}</a></p></address></div></section>
+<section class="sec"><div class="wrap duo"><div><h2>Found a weakness?</h2><p>Please tell us privately and give us time to fix it. Do not open, change or share other people’s data while testing.</p><p><a href="{{site}}/responsible-disclosure">Read how to report it</a></p></div></div></section>
+</main>
+{{footer}}
+<script src="/ui.js"></script>
+</body></html>

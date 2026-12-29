@@ -153,7 +153,7 @@ function assess({ url, origin, own, pages, privacyLink, cookies, requests }) {
   if (preticked.length) add('fix', 'A consent box is ticked in advance', preticked.join(' · '), 'Act s.6(1)', 'Leave it empty. Consent has to be a clear action by the customer.');
   const bundled = [...new Set(pages.flatMap((p) => p.bundled))], implied = pages.map((p) => p.terms.implied).find(Boolean), any = (k) => pages.some((p) => p.terms[k]);
   if (bundled.length) add('fix', 'One tick box asks for two different things', bundled.join(' · '), 'Act s.6(1)', 'Give marketing its own box. Agreeing to your terms must not also mean agreeing to offers.');
-  if (implied) add('fix', 'The site treats browsing as consent', `“${implied.slice(0, 140)}”`, 'Act s.6(1)', 'Remove this line. Staying on a page is not a clear action to agree.');
+  if (implied) add('fix', 'The site treats browsing as consent', `“${implied.length > 180 ? implied.slice(0, 180).replace(/\s+\S*$/, '') + ' …' : implied}”`, 'Act s.6(1)', 'Remove this line. Staying on a page is not a clear action to agree.');
   const ids = ['aadhaar', 'pan'].filter((k) => fields[k]);
   if (ids.length) add('check', `The site asks for ${ids.map((k) => (k === 'pan' ? 'PAN' : 'Aadhaar')).join(' and ')}`, { why: 'Collect it only if this specific purpose needs it.' }, 'Act s.6(1)', 'Remove it if you can fulfil the order without it.');
   const asked = Object.keys(fields).filter((k) => !ids.includes(k));

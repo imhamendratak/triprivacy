@@ -106,3 +106,24 @@ test('breach records belong to one account, and contact details of each notice a
   assert.equal((await call('a', 'GET', p)).body[0].data.what, 'Laptop lost'); assert.equal((await call('b', 'GET', p)).status, 404); assert.equal((await call('b', 'PATCH', `${p}/${body.id}`, { closed: true })).status, 404);
   await call('a', 'PATCH', '/api/sites/' + site.id, { contactName: 'New Person' }); assert.match((await app.db.get('SELECT details FROM notice_details ORDER BY seq DESC')).details, /New Person/);
 });
+test('password reset by email: one use, one hour, same answer for strangers, and it ends old sessions', async () => {
+  const sent = [], a = await createApp({ db: tempDb(), secret: 's', publicUrl: 'https://t.test', resetPause: 30, mail: async (m) => { sent.push(m); } });
+  await new Promise((ok) => a.server.listen(0, '127.0.0.1', ok)); const base = 'http://127.0.0.1:' + a.server.address().port;
+  const go = async (p, b, cookie) => { const r = await fetch(base + p, { method: b ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) }, body: b && JSON.stringify(b) }); return { status: r.status, body: await r.json(), cookie: (r.headers.get('set-cookie') || '').split(';')[0] }; };
+  const up = await go('/api/signup', { email: 'o@x.in', password: 'first password' }); assert.match(up.body.recoveryCode, /^([A-Z2-9]{4}-){3}[A-Z2-9]{4}$/);
+  const known = await go('/api/forgot', { email: 'O@x.in' }), unknown = await go('/api/forgot', { email: 'nobody@x.in' }); assert.deepEqual([known.status, known.body], [unknown.status, unknown.body]); assert.equal(sent.length, 1);
+  const token = /https:\/\/t\.test\/app#\/reset\/([\w-]+)/.exec(sent[0].text)[1]; assert.ok(!JSON.stringify(await a.db.all('SELECT * FROM resets')).includes(token), 'only a hash is stored');
+  assert.equal((await go('/api/reset', { token, password: 'short' })).status, 400); assert.equal((await go('/api/reset', { token, password: 'second password' })).status, 200);
+  assert.equal((await go('/api/reset', { token, password: 'third password' })).status, 400); assert.equal((await go('/api/me', null, up.cookie)).status, 401);
+  assert.equal((await go('/api/login', { email: 'o@x.in', password: 'first password' })).status, 401); assert.equal((await go('/api/login', { email: 'o@x.in', password: 'second password' })).status, 200);
+  await go('/api/forgot', { email: 'o@x.in' }); const late = /reset\/([\w-]+)/.exec(sent.at(-1).text)[1]; await a.db.run('UPDATE resets SET expires=1'); assert.equal((await go('/api/reset', { token: late, password: 'fourth password' })).status, 400);
+  // recovery code: any spacing or case, works once, then a new one replaces it
+  const typed = up.body.recoveryCode.toLowerCase().replaceAll('-', ' '); assert.equal((await go('/api/recover', { email: 'other@x.in', code: typed, password: 'fifth password' })).status, 400);
+  const rec = await go('/api/recover', { email: 'o@x.in', code: typed, password: 'fifth password' }); assert.equal(rec.status, 200); assert.notEqual(rec.body.recoveryCode, up.body.recoveryCode); assert.equal((await go('/api/recover', { email: 'o@x.in', code: typed, password: 'sixth password' })).status, 400);
+  assert.equal((await go('/api/password', { current: 'wrong', password: 'seventh password' }, rec.cookie)).status, 400); assert.equal((await go('/api/password', { current: 'fifth password', password: 'seventh password' }, rec.cookie)).status, 200); assert.equal((await go('/api/me', null, rec.cookie)).status, 401);
+  a.server.closeAllConnections(); a.server.close();
+});
+test('without an email service the app says so, and the public pages carry the company details', async () => {
+  assert.equal((await call('', 'POST', '/api/forgot', { email: 'a@x.in' })).status, 503); assert.equal((await call('', 'GET', '/api/meta')).body.mail, false);
+  for (const [p, re] of [['/pricing', /₹999/], ['/security', /responsible-disclosure/], ['/privacy', /Grievance Officer/], ['/', /Trinetrix Intelligence/], ['/.well-known/security.txt', /Contact: mailto:/]]) { const t = await (await fetch(api + p)).text(); assert.match(t, re, p); assert.ok(!t.includes('{{'), p); }
+});

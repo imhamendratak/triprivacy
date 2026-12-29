@@ -5,11 +5,11 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && body.classList.co
 const NAV = { ready: ['Overview', 'list'], install: ['Install', 'code'], notice: ['Notice', 'file'], records: ['Records', 'data'], requests: ['Requests', 'inbox'], customers: ['Existing customers', 'people'], breach: ['Breach desk', 'alert'] };
 function frame(me, s, tab) { // the menu: a sidebar on a computer, an icon rail on a tablet, a slide-out on a phone
   body.classList.toggle('bare', !me); if (!me) return;
-  document.getElementById('where').textContent = s ? NAV[tab][0] : 'Menu';
+  document.getElementById('where').textContent = s ? NAV[tab][0] : tab === 'account' ? 'Account' : 'Menu';
   const link = (href, ic, text, on, n) => h('a', { href, 'aria-current': on && 'page', onclick: () => menu(false) }, icon(ic), h('span', {}, text), n ? h('span', { className: 'n', 'aria-label': `${n} open` }, n) : null);
   side.replaceChildren(h('a', { className: 'brand', href: '/app', 'aria-label': 'TriPrivacy, your websites' }, h('img', { src: '/favicon.svg', alt: '' }), h('span', {}, 'TriPrivacy')),
     s && h('div', { className: 'here' }, h('b', {}, s.config.business), h('span', {}, s.domain)) || '',
-    h('nav', { 'aria-label': 'Main' }, s && Object.entries(NAV).map(([k, [t, ic]]) => link(`#/${s.id}/${k}`, ic, t, k === tab, k === 'requests' && s.openRequests)), s && h('hr'), link('#', 'globe', 'All websites', !s)),
+    h('nav', { 'aria-label': 'Main' }, s && Object.entries(NAV).map(([k, [t, ic]]) => link(`#/${s.id}/${k}`, ic, t, k === tab, k === 'requests' && s.openRequests)), s && h('hr'), link('#', 'globe', 'All websites', !s && tab !== 'account'), link('#/account', 'lock', 'Your account', tab === 'account')),
     h('div', { className: 'acct' }, h('div', { className: 'who' }, me.email), h('button', { className: 'link', onclick: async () => { await api('POST', '/api/logout'); location.href = '/'; } }, 'Log out')));
 }
 let META;
@@ -23,12 +23,34 @@ const copyBox = (text) => { const b = h('button', { className: 'btn quiet', type
 
 function authView(mode) {
   const m = note(), up = mode === 'signup', scan = new URLSearchParams(location.search).get('scan');
-  const f = h('form', { className: 'panel', onsubmit: async (e) => { e.preventDefault(); const b = f.querySelector('.btn'); b.disabled = true; try { await api('POST', up ? '/api/signup' : '/api/login', Object.fromEntries(new FormData(f))); route(); } catch (x) { say(m, x.message, true); b.disabled = false; } } },
+  const f = h('form', { className: 'panel', onsubmit: async (e) => { e.preventDefault(); const b = f.querySelector('.btn'); b.disabled = true; try { const x = await api('POST', up ? '/api/signup' : '/api/login', Object.fromEntries(new FormData(f))); if (x.recoveryCode) codeView(x.recoveryCode); else route(); } catch (x) { say(m, x.message, true); b.disabled = false; } } },
     h('h2', {}, up ? 'Create your account' : 'Log in'), up && scan && h('p', { className: 'dim' }, 'Your scan is saved. Next you will see your notice.'),
     h('label', {}, 'Work email', h('input', { type: 'email', name: 'email', required: true, autocomplete: 'email' })),
     h('label', {}, 'Password', h('input', { type: 'password', name: 'password', required: true, minLength: up ? 10 : 1, autocomplete: up ? 'new-password' : 'current-password' })), up && h('p', { className: 'dim' }, 'At least 10 characters.'),
-    h('button', { className: 'btn' }, up ? 'Create account' : 'Log in'), m, h('button', { type: 'button', className: 'link', onclick: () => authView(up ? 'login' : 'signup') }, up ? 'I already have an account' : 'Create a new account'));
+    h('button', { className: 'btn' }, up ? 'Create account' : 'Log in'), m, h('button', { type: 'button', className: 'link', onclick: () => authView(up ? 'login' : 'signup') }, up ? 'I already have an account' : 'Create a new account'),
+    up ? h('p', { className: 'dim', style: 'margin-top:14px' }, 'We use your email to run your account. ', h('a', { href: '/privacy' }, 'Privacy notice')) : h('p', {}, h('button', { type: 'button', className: 'link', onclick: forgotView }, 'Forgot your password?')));
   frame(null); show(h('div', { className: 'auth' }, f)); f.querySelector('input').focus();
+}
+
+const pwField = (name, text, hint) => [h('label', {}, text, h('input', { type: 'password', name, required: true, minLength: hint ? 10 : 1, autocomplete: hint ? 'new-password' : 'current-password' })), hint && h('p', { className: 'dim' }, 'At least 10 characters.')];
+const card = (...k) => { frame(null); show(h('div', { className: 'auth' }, k)); (main.querySelector('input') || main).focus(); };
+const form = (title, intro, fields, button, go) => { const m = note(), f = h('form', { className: 'panel', onsubmit: async (e) => { e.preventDefault(); const b = f.querySelector('.btn'); b.disabled = true; say(m, ''); try { await go(Object.fromEntries(new FormData(f)), m, f); } catch (x) { say(m, x.message, true); } b.disabled = false; } }, h('h2', {}, title), intro && h('p', { className: 'dim' }, intro), fields, h('button', { className: 'btn' }, button), m); return f; };
+// Shown once, right after it is made.
+function codeView(code, done = route) {
+  const copy = h('button', { className: 'btn quiet', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(code); copy.textContent = 'Copied'; } catch { copy.textContent = 'Select the code and copy it'; } } }, 'Copy');
+  card(h('section', { className: 'panel' }, h('h2', {}, 'Save your recovery code'), h('p', {}, 'If you forget your password, this code lets you choose a new one. Keep it somewhere safe, away from your password. We cannot show it again.'), h('p', { className: 'code' }, code), h('div', { style: 'display:flex;flex-wrap:wrap;gap:10px' }, h('button', { className: 'btn', type: 'button', onclick: done }, 'I have saved it'), copy)));
+}
+function forgotView() {
+  const email = h('label', {}, 'Work email', h('input', { type: 'email', name: 'email', required: true, autocomplete: 'email' }));
+  card(META.mail ? form('Reset your password', 'We will email you a link. It works once, for one hour.', email, 'Send the link', async (d, m) => { await api('POST', '/api/forgot', d); say(m, 'If that email has an account, the link is on its way. Check your spam folder too.'); }) : null,
+    form(META.mail ? 'Or use your recovery code' : 'Use your recovery code', 'You were given it when you created your account.', [email.cloneNode(true), h('label', {}, 'Recovery code', h('input', { name: 'code', required: true, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'XXXX-XXXX-XXXX-XXXX' })), pwField('password', 'New password', true)], 'Set new password', async (d) => { codeView((await api('POST', '/api/recover', d)).recoveryCode); }),
+    h('p', { className: 'dim' }, 'No code? Write to ', h('a', { href: 'mailto:' + META.contact }, META.contact), ' from the email you signed up with.'), h('button', { type: 'button', className: 'link', onclick: () => authView('login') }, 'Back to log in'));
+}
+const resetView = (token) => card(form('Choose a new password', 'This signs out every device.', pwField('password', 'New password', true), 'Save and log in', async (d) => { await api('POST', '/api/reset', { token, ...d }); history.replaceState(null, '', '/app'); route(); }));
+function accountView(me) {
+  show(h('div', { className: 'head' }, h('h1', {}, 'Your account'), h('p', { className: 'sub' }, me.email)),
+    form('Change your password', 'Every other device will be signed out.', [pwField('current', 'Current password'), pwField('password', 'New password', true)], 'Change password', async (d, m, f) => { await api('POST', '/api/password', d); f.reset(); say(m, 'Password changed. Other devices are signed out.'); }),
+    form('Recovery code', me.recovery ? `Made on ${day(me.recovery)}. A new code replaces the old one.` : 'You do not have one yet. It lets you back in if you forget your password.', pwField('current', 'Current password'), me.recovery ? 'Make a new code' : 'Make a recovery code', async (d) => { const { recoveryCode } = await api('POST', '/api/recovery', d); codeView(recoveryCode, () => { route(); }); }));
 }
 
 async function listView() {
@@ -178,10 +200,12 @@ async function requestsView(s) {
 async function route() {
   try {
     META = META || await api('GET', '/api/meta');
+    const reset = /^#\/reset\/([\w-]+)$/.exec(location.hash); if (reset) return resetView(reset[1]);
     const me = await api('GET', '/api/me');
     const scan = new URLSearchParams(location.search).get('scan');
     if (scan) { const s = await api('POST', '/api/sites', { scanId: scan }); history.replaceState(null, '', `/app#/${s.id}/notice`); }
     const [, id, tab] = location.hash.split('/');
+    if (id === 'account') { frame(me, null, 'account'); return accountView(me); }
     if (!id) { frame(me); return await listView(); }
     const s = await api('GET', '/api/sites/' + id), views = { ready: readyView, install: installView, notice: noticeView, records: recordsView, requests: requestsView, customers: customersView, breach: breachView }, t = views[tab] ? tab : 'ready';
     frame(me, s, t); const view = await views[t](s);
