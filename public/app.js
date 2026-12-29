@@ -1,4 +1,17 @@
-const main = document.getElementById('main'), who = document.getElementById('who');
+const main = document.getElementById('main'), side = document.getElementById('side'), menuBtn = document.getElementById('menu'), body = document.body;
+const menu = (open) => { body.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', open); if (open) (side.querySelector('[aria-current]') || side.querySelector('a')).focus(); };
+menuBtn.addEventListener('click', () => menu(!body.classList.contains('open'))); document.getElementById('shade').addEventListener('click', () => menu(false));
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && body.classList.contains('open')) { menu(false); menuBtn.focus(); } });
+const NAV = { ready: ['Overview', 'list'], install: ['Install', 'code'], notice: ['Notice', 'file'], records: ['Records', 'data'], requests: ['Requests', 'inbox'], customers: ['Existing customers', 'people'], breach: ['Breach desk', 'alert'] };
+function frame(me, s, tab) { // the menu: a sidebar on a computer, an icon rail on a tablet, a slide-out on a phone
+  body.classList.toggle('bare', !me); if (!me) return;
+  document.getElementById('where').textContent = s ? NAV[tab][0] : 'Menu';
+  const link = (href, ic, text, on, n) => h('a', { href, 'aria-current': on && 'page', onclick: () => menu(false) }, icon(ic), h('span', {}, text), n ? h('span', { className: 'n', 'aria-label': `${n} open` }, n) : null);
+  side.replaceChildren(h('a', { className: 'brand', href: '/app', 'aria-label': 'TriPrivacy, your websites' }, h('img', { src: '/favicon.svg', alt: '' }), h('span', {}, 'TriPrivacy')),
+    s && h('div', { className: 'here' }, h('b', {}, s.config.business), h('span', {}, s.domain)) || '',
+    h('nav', { 'aria-label': 'Main' }, s && Object.entries(NAV).map(([k, [t, ic]]) => link(`#/${s.id}/${k}`, ic, t, k === tab, k === 'requests' && s.openRequests)), s && h('hr'), link('#', 'globe', 'All websites', !s)),
+    h('div', { className: 'acct' }, h('div', { className: 'who' }, me.email), h('button', { className: 'link', onclick: async () => { await api('POST', '/api/logout'); location.href = '/'; } }, 'Log out')));
+}
 let META;
 const show = (...k) => main.replaceChildren(...k.flat(Infinity).filter(Boolean));
 const note = () => h('p', { className: 'msg', role: 'status' });
@@ -15,24 +28,29 @@ function authView(mode) {
     h('label', {}, 'Work email', h('input', { type: 'email', name: 'email', required: true, autocomplete: 'email' })),
     h('label', {}, 'Password', h('input', { type: 'password', name: 'password', required: true, minLength: up ? 10 : 1, autocomplete: up ? 'new-password' : 'current-password' })), up && h('p', { className: 'dim' }, 'At least 10 characters.'),
     h('button', { className: 'btn' }, up ? 'Create account' : 'Log in'), m, h('button', { type: 'button', className: 'link', onclick: () => authView(up ? 'login' : 'signup') }, up ? 'I already have an account' : 'Create a new account'));
-  who.replaceChildren(); show(h('div', { className: 'auth' }, f)); f.querySelector('input').focus();
+  frame(null); show(h('div', { className: 'auth' }, f)); f.querySelector('input').focus();
 }
 
 async function listView() {
-  const sites = await api('GET', '/api/sites'), m = note();
-  const add = h('form', { className: 'inline-form', onsubmit: async (e) => { e.preventDefault(); const b = add.querySelector('.btn'); b.disabled = true; try { const { id } = await api('POST', '/api/scan', { url: add.url.value.trim() }); say(m, 'Scanning. This can take up to a minute.'); await waitScan(id); const s = await api('POST', '/api/sites', { scanId: id }); location.hash = `#/${s.id}/notice`; } catch (x) { say(m, x.message, true); b.disabled = false; } } }, h('label', {}, 'Website address', h('input', { name: 'url', required: true, placeholder: 'yourshop.in', autocapitalize: 'none' })), h('button', { className: 'btn' }, 'Scan and add'));
-  show(h('div', { className: 'head' }, h('h1', {}, 'Your websites')), sites.length ? h('ul', { className: 'rows' }, sites.map((s) => h('li', {}, h('a', { className: 'site', href: `#/${s.id}/ready` }, h('div', {}, h('b', {}, s.business), h('div', { className: 'dim' }, s.domain)), h('span', {}, s.openRequests ? `${s.openRequests} open request${s.openRequests > 1 ? 's' : ''}` : ''), h('span', { className: 'tag ' + (s.installed ? 'ok' : 'check') }, s.installed ? 'Live' : 'Not installed'))))) : h('p', { className: 'dim' }, 'No websites yet. Add your first one below.'),
-    h('div', { className: 'panel' }, h('h2', {}, 'Add a website'), add, m));
+  const sites = await api('GET', '/api/sites'), m = note(), live = h('div', { style: 'margin-top:8px' });
+  const add = h('form', { className: 'inline-form', onsubmit: async (e) => { e.preventDefault(); const b = add.querySelector('.btn'); b.disabled = true; try { const { id } = await api('POST', '/api/scan', { url: add.url.value.trim() }); say(m, ''); await liveScan(live, id, add.url.value.trim().replace(/^https?:\/\//, '')); const s = await api('POST', '/api/sites', { scanId: id }); location.hash = `#/${s.id}/notice`; } catch (x) { live.replaceChildren(); say(m, x.message, true); b.disabled = false; } } }, h('label', {}, 'Website address', h('input', { name: 'url', required: true, placeholder: 'yourshop.in', autocapitalize: 'none' })), h('button', { className: 'btn' }, 'Scan and add'));
+  show(h('div', { className: 'head' }, h('h1', {}, 'Your websites')), sites.length ? h('section', { className: 'panel' }, h('ul', { className: 'rows' }, sites.map((s) => h('li', {}, h('a', { className: 'site', href: `#/${s.id}/ready` }, h('div', {}, h('b', {}, s.business), h('div', { className: 'dim' }, s.domain)), h('span', { className: 'reqs dim' }, s.openRequests ? `${s.openRequests} open request${s.openRequests > 1 ? 's' : ''}` : ''), h('span', { className: 'tag ' + (s.installed ? 'ok' : 'check') }, s.installed ? 'Live' : 'Not installed'), icon('next')))))) : null,
+    h('section', { className: 'panel' }, h('h2', {}, sites.length ? 'Add another website' : 'Add your first website'), h('p', { className: 'dim' }, 'We scan it first, so your notice starts out filled in.'), add, m, live));
 }
 
 function readyView(s) {
   const r = s.readiness, days = Math.ceil((new Date(r.starts + 'T00:00:00+05:30') - Date.now()) / 864e5), tag = { done: ['ok', 'Done'], todo: ['fix', 'To do'], part: ['check', 'Partly'] };
   const order = { todo: 0, part: 1, done: 2 };
-  return [h('p', { className: 'lede' }, h('b', {}, `${r.done} of ${r.total} done. `), days > 0 ? `The main duties start on 13 May 2027, ${days} days from now.` : 'The main duties are in force.'),
-    h('ul', { className: 'findings ready' }, [...r.items].sort((a, b) => order[a.state] - order[b.state]).map((x) => h('li', {}, h('span', { className: 'tag ' + tag[x.state][0] }, tag[x.state][1]), h('b', { className: 't' }, x.title), h('span', { className: 'r' }, law(x.law)), h('p', { className: 'd' }, x.why),
+  const c = s.lastCheck, tile = (label, big, small, href, extra) => h('a', { className: 'tile', href }, h('span', {}, label), h('b', {}, big, small && h('small', {}, ' ' + small)), extra);
+  return [h('div', { className: 'tiles' },
+      tile('Checklist done', String(r.done), `of ${r.total}`, `#/${s.id}/ready`, h('div', { className: 'track' }, h('i', { style: `width:${Math.round(100 * r.done / r.total)}%` }))),
+      tile('Days until duties begin', days > 0 ? String(days) : '0', '', `#/${s.id}/customers`, h('span', {}, days > 0 ? '13 May 2027' : 'Now in force')),
+      tile('Trackers before consent', c ? String(c.leaks) : '–', '', `#/${s.id}/install`, h('span', {}, c ? 'At the last check, ' + day(c.at) : 'Not checked yet')),
+      tile('Open requests', String(s.openRequests), '', `#/${s.id}/requests`, h('span', {}, s.openRequests ? `Reply within ${s.config.replyDays} days` : 'Nothing waiting'))),
+    h('section', { className: 'panel' }, h('h2', {}, 'Your checklist'), h('ul', { className: 'findings ready' }, [...r.items].sort((a, b) => order[a.state] - order[b.state]).map((x) => h('li', {}, h('span', { className: 'tag ' + tag[x.state][0] }, tag[x.state][1]), h('b', { className: 't' }, x.title), h('span', { className: 'r' }, law(x.law)), h('p', { className: 'd' }, x.why),
       h('p', { className: 'f' }, x.manual && h('label', { className: 'pick' }, h('input', { type: 'checkbox', checked: !!s.config.manual[x.manual], onchange: async (e) => { const manual = { ...s.config.manual, [x.manual]: e.target.checked }; try { await api('PATCH', `/api/sites/${s.id}`, { manual }); route(); } catch { e.target.checked = !e.target.checked; } } }), 'We have done this'),
-        x.key === 'm_legacy' && h('a', { href: `#/${s.id}/customers` }, 'Write the notice'), x.key === 'm_breach' && h('a', { href: `#/${s.id}/breach` }, 'Open the breach desk'), x.tab && x.state !== 'done' && h('a', { href: `#/${s.id}/${x.tab}` }, 'Go to ' + { install: 'Install', notice: 'Notice', requests: 'Requests' }[x.tab]))))),
-    h('p', { className: 'dim', style: 'margin-top:20px' }, 'Penalties can reach ₹250 crore for poor security, ₹200 crore for not reporting a breach or for breaking the children’s rules, and ₹50 crore for notice, consent and rights. The Board must first find the breach significant. ', h('a', { href: 'https://www.dpdpa.com/theschedule.html', target: '_blank', rel: 'noopener' }, 'See the schedule'), `. Law checked on ${day(r.checked)}. This list is a guide, not legal advice.`)];
+        x.key === 'm_legacy' && h('a', { href: `#/${s.id}/customers` }, 'Write the notice'), x.key === 'm_breach' && h('a', { href: `#/${s.id}/breach` }, 'Open the breach desk'), x.tab && x.state !== 'done' && h('a', { href: `#/${s.id}/${x.tab}` }, 'Go to ' + { install: 'Install', notice: 'Notice', requests: 'Requests' }[x.tab])))))),
+    h('p', { className: 'dim' }, 'Penalties can reach ₹250 crore for poor security, ₹200 crore for not reporting a breach or for breaking the children’s rules, and ₹50 crore for notice, consent and rights. The Board must first find the breach significant. ', h('a', { href: 'https://www.dpdpa.com/theschedule.html', target: '_blank', rel: 'noopener' }, 'See the schedule'), `. Law checked on ${day(r.checked)}. This list is a guide, not legal advice.`)];
 }
 
 let STRINGS;
@@ -74,9 +92,9 @@ async function breachView(s) {
 function installView(s) {
   const out = h('div'), m = note();
   const verify = h('button', { className: 'btn', onclick: async () => {
-    verify.disabled = true; out.replaceChildren(busy('Checking your live site. This can take up to a minute.')); m.textContent = '';
+    verify.disabled = true; m.textContent = '';
     try {
-      const r = await waitScan((await api('POST', `/api/sites/${s.id}/scan`, {})).id);
+      const r = await liveScan(out, (await api('POST', `/api/sites/${s.id}/scan`, {})).id, s.domain);
       const have = new Set(s.config.vendors.map((v) => v.id)), fresh = [...r.vendors.filter((v) => v.purpose !== 'infra').map((v) => ({ id: v.id, name: v.name })), ...r.unknown.map((x) => ({ id: x, name: x }))].filter((v) => !have.has(v.id));
       out.replaceChildren(h('p', { className: 'msg ' + (r.triprivacy === s.key ? 'good' : 'bad') }, r.triprivacy === s.key ? 'TriPrivacy is running on your site.' : r.triprivacy ? 'Your site is using a different TriPrivacy key. Copy the lines above again.' : 'We did not find TriPrivacy on your site. Check that both lines are in the head section and that the change is live.'),
         fresh.length ? h('div', { className: 'next' }, h('p', {}, h('b', {}, 'New since your last scan: '), fresh.map((v) => v.name).join(', ')), h('button', { className: 'btn', onclick: async () => { await api('PATCH', `/api/sites/${s.id}`, { vendors: [...s.config.vendors, ...fresh.map((v) => ({ id: v.id }))] }); location.hash = `#/${s.id}/notice`; } }, 'Add to my notice')) : null, findings(r.findings));
@@ -86,7 +104,7 @@ function installView(s) {
   return [h('section', { className: 'panel' }, h('h2', {}, 'Add these two lines to your site'), h('p', {}, 'They must come first inside <head>, before any other script. Do not add async or defer.'), copyBox(s.snippet),
     h('p', {}, h('b', {}, 'Shopify: '), 'Online Store → Themes → Edit code → theme.liquid. Paste right after <head>. Checkout pages and app pixels follow Shopify’s own privacy settings, so also turn on customer privacy there.'),
     h('p', {}, h('b', {}, 'WordPress and WooCommerce: '), h('a', { href: '/triprivacy-consent.zip', download: true }, 'download the plugin'), `, upload it under Plugins, then enter the address ${s.base} and the key ${s.key} under Settings.`), h('p', {}, h('b', {}, 'Google Tag Manager: '), 'do not load TriPrivacy through it. It has to run before Tag Manager does.')),
-  h('section', { className: 'panel' }, h('h2', {}, 'Check that it works'), h('p', {}, 'We open your live site as a new visitor and look for anything that still loads before consent.'), verify, m, out),
+  h('section', { className: 'panel' }, h('h2', {}, 'Check that it works'), h('p', {}, 'We open your live site as a new visitor and look for anything that still loads before consent.'), verify, m, h('div', { style: 'margin-top:20px' }, out)),
   h('section', { className: 'panel' }, h('h2', {}, 'WhatsApp, SMS and email opt-in'), h('p', {}, 'Turn on the form opt-in under Notice. Then add data-triprivacy-form to a form. TriPrivacy adds an empty tick box and saves a record when the customer ticks it.'), h('pre', {}, '<form data-triprivacy-form> … </form>')),
   h('section', { className: 'panel' }, h('h2', {}, 'Mobile app and server API'), h('p', {}, 'Show the same notice in your Android or iOS app, save choices from your backend, and check consent before you send a campaign. Keep the API key on your server.'),
     h('pre', {}, `# Notice text for your app screen\ncurl "${url}/notice?lang=hi"\n\n# Save a choice\ncurl -X POST ${url}/consents \\\n  -H "Authorization: Bearer $TRIPRIVACY_KEY" -H "Content-Type: application/json" \\\n  -d '{"id":"<new UUID>","contact":"+919876543210","decisions":{"messaging":true},"lang":"hi"}'\n\n# Check before sending\ncurl -X POST ${url}/lookup \\\n  -H "Authorization: Bearer $TRIPRIVACY_KEY" -H "Content-Type: application/json" \\\n  -d '{"contact":"+919876543210"}'`),
@@ -94,7 +112,7 @@ function installView(s) {
 }
 
 function noticeView(s) {
-  const c = structuredClone(s.config), m = note(), list = h('ul', { className: 'rows' }), frame = h('iframe', { title: 'Preview of your notice', src: `/preview/${s.key}` });
+  const c = structuredClone(s.config), m = note(), list = h('ul', { className: 'rows' }), prev = h('iframe', { title: 'Preview of your notice', src: `/preview/${s.key}` });
   const field = (name, text, type = 'text', max = 120) => h('label', {}, text, h('input', { type, value: c[name], maxLength: max, oninput: (e) => { c[name] = e.target.value; } }));
   const pick = (arr, key, text, locked) => h('label', { className: 'pick' }, h('input', { type: 'checkbox', checked: arr.includes(key), disabled: locked, onchange: (e) => { const i = arr.indexOf(key); if (e.target.checked && i < 0) arr.push(key); if (!e.target.checked && i >= 0) arr.splice(i, 1); } }), text);
   const rows = () => list.replaceChildren(...[...c.vendors].sort((a, b) => (b.purpose === 'unsorted') - (a.purpose === 'unsorted')).map((v) => h('li', { className: v.purpose === 'unsorted' ? 'unsorted' : '' }, h('div', { className: 'vend' }, h('div', {}, h('b', {}, v.name), v.name !== v.id && v.id.includes('.') && h('div', { className: 'dim' }, v.id)),
@@ -103,7 +121,7 @@ function noticeView(s) {
     h('details', {}, h('summary', {}, `Data shared: ${v.data.length} item${v.data.length === 1 ? '' : 's'}`), h('div', { className: 'cols' }, META.data.map((d) => pick(v.data, d.key, d.label)))))));
   rows();
   const addHost = h('input', { placeholder: 'cdn.example.com', 'aria-label': 'Address of a service to add' }), uns = c.vendors.filter((v) => v.purpose === 'unsorted').length;
-  const save = async (e) => { e.preventDefault(); try { const n = await api('PATCH', `/api/sites/${s.id}`, c), changed = n.notice.version !== s.notice.version; Object.assign(s, n); document.querySelector('.head h1').textContent = n.config.business; frame.src = `/preview/${s.key}?${Date.now()}`; say(m, changed ? 'Saved. Live within 10 minutes. Because the notice now says something different, returning visitors will be asked again.' : 'Saved. Live within 10 minutes.'); } catch (x) { say(m, x.message, true); } };
+  const save = async (e) => { e.preventDefault(); try { const n = await api('PATCH', `/api/sites/${s.id}`, c), changed = n.notice.version !== s.notice.version; Object.assign(s, n); side.querySelector('.here b').textContent = n.config.business; prev.src = `/preview/${s.key}?${Date.now()}`; say(m, changed ? 'Saved. Live within 10 minutes. Because the notice now says something different, returning visitors will be asked again.' : 'Saved. Live within 10 minutes.'); } catch (x) { say(m, x.message, true); } };
   return h('div', { className: 'edit' }, h('form', { onsubmit: save },
     uns ? h('p', { className: 'warn' }, `${uns} service${uns > 1 ? 's are' : ' is'} not sorted yet. Until you choose a purpose, ${uns > 1 ? 'they are' : 'it is'} not blocked and not in your notice.`) : null,
     h('section', { className: 'panel' }, h('h2', {}, 'Your business'), field('business', 'Name customers know you by'), field('contactName', 'Person who answers privacy questions'), field('contactEmail', 'Their email', 'email'), field('contactPhone', 'Their phone (optional)', 'tel'),
@@ -120,17 +138,17 @@ function noticeView(s) {
     h('section', { className: 'panel' }, h('h2', {}, 'Languages'), h('p', { className: 'warn' }, `The translations are machine drafts. Have a fluent reader check each one before you rely on it. Not available yet: ${META.missing.join(', ')}.`), h('div', { className: 'cols' }, META.langs.map((l) => pick(c.langs, l.code, l.name, l.code === 'en'))), h('br'),
       h('label', {}, 'Language to show first when we cannot tell', h('select', { onchange: (e) => { c.defaultLang = e.target.value; } }, META.langs.map((l) => h('option', { value: l.code, selected: l.code === c.defaultLang }, l.name))))),
     h('div', { className: 'save' }, h('button', { className: 'btn' }, 'Save notice'), m)),
-  h('aside', { className: 'preview' }, frame, h('p', { style: 'margin-top:10px' }, h('a', { href: `/p/${s.key}`, target: '_blank' }, 'Open your privacy page'))));
+  h('aside', { className: 'preview' }, h('div', { className: 'frame' }, h('div', { className: 'bar' }, icon('lock'), h('span', {}, s.domain)), prev), h('p', { style: 'margin-top:10px' }, h('a', { href: `/p/${s.key}`, target: '_blank' }, 'Open your privacy page'))));
 }
 
 async function recordsView(s) {
   const r = await api('GET', `/api/sites/${s.id}/records`), out = h('div'), m = note();
   const f = h('form', { className: 'inline-form', onsubmit: async (e) => { e.preventDefault(); m.textContent = ''; try { const x = await api('POST', `/api/sites/${s.id}/lookup`, { contact: f.contact.value }); out.replaceChildren(x.history.length ? h('div', {}, h('p', { className: 'msg good' }, Object.entries(x.granted).map(([k, v]) => `${label(k)}: ${v ? 'yes' : 'no'}`).join(' · ')), h('ul', {}, x.history.map((y) => h('li', {}, `${when(y.ts)}: ${y.action}, notice ${y.notice_version}`)))) : h('p', { className: 'msg' }, 'No consent recorded for this contact. Do not send them offers.')); } catch (x) { out.replaceChildren(); say(m, x.message, true); } } }, h('label', {}, 'Mobile number or email', h('input', { name: 'contact', required: true })), h('button', { className: 'btn' }, 'Look up'));
   return [r.chain.ok ? null : h('p', { className: 'warn' }, `The record chain is broken after ${r.chain.count} records. Someone may have changed the database. Keep a copy and investigate.`),
-    h('section', { className: 'panel' }, h('h2', {}, r.visitors ? `${r.visitors.toLocaleString('en-IN')} visitor${r.visitors > 1 ? 's' : ''} answered in the last 30 days` : 'No answers yet'), r.visitors ? Object.entries(r.asked).map(([k, n]) => h('div', { className: 'meter' }, h('span', {}, label(k)), h('div', {}, h('i', { style: `width:${Math.round(100 * (r.yes[k] || 0) / n)}%` })), h('span', {}, `${Math.round(100 * (r.yes[k] || 0) / n)}% said yes`))) : h('p', { className: 'dim' }, 'Records appear here once visitors use the notice on your live site.')),
+    h('section', { className: 'panel' }, h('h2', {}, r.visitors ? `${r.visitors.toLocaleString('en-IN')} visitor${r.visitors > 1 ? 's' : ''} answered in the last 30 days` : 'No answers yet'), r.visitors ? Object.entries(r.asked).map(([k, n]) => h('div', { className: 'meter' }, h('span', {}, label(k)), h('div', { className: 'track' }, h('i', { style: `width:${Math.round(100 * (r.yes[k] || 0) / n)}%` })), h('span', {}, `${Math.round(100 * (r.yes[k] || 0) / n)}% said yes`))) : h('p', { className: 'dim' }, 'Records appear here once visitors use the notice on your live site.')),
     h('section', { className: 'panel' }, h('h2', {}, 'Did this customer agree?'), h('p', { className: 'dim' }, 'Checks form, app and API records. We store a scrambled version of the number, not the number itself.'), f, m, out),
     r.recent.length ? h('section', { className: 'panel' }, h('div', { className: 'head' }, h('h2', { style: 'margin-right:auto' }, 'Latest records'), h('a', { className: 'btn quiet', href: `/api/sites/${s.id}/records.csv` }, 'Download all as CSV')), r.chain.ok && h('p', { className: 'dim' }, `All ${r.chain.count.toLocaleString('en-IN')} records are intact. Latest seal: ${r.chain.head.slice(0, 16)}. Note it somewhere outside TriPrivacy from time to time. It lets you show later that nothing before it was changed.`),
-      h('div', { className: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Source', 'Result', 'Said yes to', 'Language', 'Page', 'Notice'].map((x) => h('th', {}, x)))), h('tbody', {}, r.recent.map((x) => h('tr', {}, h('td', {}, when(x.ts)), h('td', {}, { visitor: 'Notice', form: 'Form', api: 'App or API', request: 'Privacy page' }[x.kind]), h('td', {}, { grant: 'Agreed', deny: 'Refused', partial: 'Some', withdraw: 'Withdrawn' }[x.action]), h('td', {}, Object.entries(x.decisions).filter(([, v]) => v).map(([k]) => label(k)).join(', ') || 'Nothing'), h('td', {}, (META.langs.find((l) => l.code === x.lang) || {}).name), h('td', {}, x.page), h('td', {}, h('code', {}, x.notice_version)))))))) : null,
+      h('div', { className: 'scroll' }, h('table', { className: 'cards' }, h('thead', {}, h('tr', {}, ['Time', 'Source', 'Result', 'Said yes to', 'Language', 'Page', 'Notice'].map((x) => h('th', {}, x)))), h('tbody', {}, r.recent.map((x) => h('tr', {}, h('td', { className: 'nw' }, when(x.ts)), h('td', { 'data-l': 'Source' }, { visitor: 'Notice', form: 'Form', api: 'App or API', request: 'Privacy page' }[x.kind]), h('td', { 'data-l': 'Result' }, { grant: 'Agreed', deny: 'Refused', partial: 'Some', withdraw: 'Withdrawn' }[x.action]), h('td', { 'data-l': 'Said yes to' }, Object.entries(x.decisions).filter(([, v]) => v).map(([k]) => label(k)).join(', ') || 'Nothing'), h('td', { 'data-l': 'Language' }, (META.langs.find((l) => l.code === x.lang) || {}).name), h('td', { 'data-l': 'Page' }, x.page), h('td', { 'data-l': 'Notice' }, h('code', {}, x.notice_version)))))))) : null,
     h('details', {}, h('summary', {}, 'Who opened these records'), h('ul', {}, r.access.map((a) => h('li', {}, `${when(a.ts)}: ${a.action.toLowerCase()}, ${a.who}`))))];
 }
 
@@ -149,27 +167,27 @@ function replyDraft(s, r) {
 
 async function requestsView(s) {
   const list = await api('GET', `/api/sites/${s.id}/requests`), T = { access: 'See their data', correct: 'Correct their data', erase: 'Delete their data', withdraw: 'Withdraw consent', grievance: 'Complaint', nominate: 'Nominate someone' };
-  return [h('p', {}, 'Customers send these from ', h('a', { href: `/p/${s.key}#request`, target: '_blank' }, 'your privacy page'), '. Confirm who is asking before you share or delete anything.'), list.length ? h('ul', { className: 'rows' }, list.map((r) => {
+  return [h('p', {}, 'Customers send these from ', h('a', { href: `/p/${s.key}#request`, target: '_blank' }, 'your privacy page'), '. Confirm who is asking before you share or delete anything.'), list.length ? h('section', { className: 'panel' }, h('ul', { className: 'rows' }, list.map((r) => {
     const m = note(), left = Math.ceil((r.due - Date.now()) / 864e5), n = h('textarea', { rows: 2, value: r.note, placeholder: 'What you did, for your records', 'aria-label': 'Note' });
     const set = async (status) => { try { await api('PATCH', `/api/sites/${s.id}/requests/${r.id}`, { status, note: n.value }); route(); } catch (x) { say(m, x.message, true); } };
     return h('li', {}, h('div', { className: 'head', style: 'margin:0 0 6px' }, h('h3', { style: 'margin-right:auto' }, T[r.type]), h('span', { className: 'tag ' + (r.status === 'closed' ? 'ok' : left < 15 ? 'fix' : 'check') }, r.status === 'closed' ? 'Closed ' + day(r.closed) : left < 0 ? 'Overdue' : `Reply by ${day(r.due)}`)),
       h('p', {}, `${r.name}, ${r.contact}`, h('span', { className: 'dim' }, ` · ${r.ref} · ${when(r.created)}`)), r.details && h('p', { className: 'dim', style: 'white-space:pre-wrap' }, r.details), r.type === 'withdraw' && h('p', {}, 'Already marked as withdrawn in your records. Remove this contact from your campaign lists too.'), r.contact && h('details', {}, h('summary', {}, 'Draft a reply'), copyBox(replyDraft(s, r))), n, h('p', { style: 'margin-top:8px' }, h('button', { className: 'btn quiet', onclick: () => set(r.status === 'closed' ? 'open' : 'closed') }, r.status === 'closed' ? 'Reopen' : 'Mark as done')), m);
-  })) : h('p', { className: 'dim' }, 'No requests yet.')];
+  }))) : h('section', { className: 'panel' }, h('p', { className: 'dim' }, 'No requests yet.'))];
 }
 
 async function route() {
   try {
     META = META || await api('GET', '/api/meta');
-    const me = await api('GET', '/api/me'); who.replaceChildren(h('span', { className: 'dim hide' }, me.email + '  '), h('button', { className: 'link', onclick: async () => { await api('POST', '/api/logout'); location.href = '/'; } }, 'Log out'));
+    const me = await api('GET', '/api/me');
     const scan = new URLSearchParams(location.search).get('scan');
     if (scan) { const s = await api('POST', '/api/sites', { scanId: scan }); history.replaceState(null, '', `/app#/${s.id}/notice`); }
     const [, id, tab] = location.hash.split('/');
-    if (!id) return await listView();
-    const s = await api('GET', '/api/sites/' + id), tabs = { ready: ['Readiness', readyView], install: ['Install', installView], notice: ['Notice', noticeView], records: ['Records', recordsView], requests: ['Requests', requestsView], customers: ['Existing customers', customersView], breach: ['Breach desk', breachView] }, t = tabs[tab] ? tab : 'ready';
-    const view = await tabs[t][1](s);
-    show(h('div', { className: 'head' }, h('h1', {}, s.config.business), h('span', { className: 'tag ' + (s.installed ? 'ok' : 'check') }, s.installed ? 'Live' : 'Not installed')),
-      h('nav', { className: 'nav', 'aria-label': 'Site' }, Object.entries(tabs).map(([k, [n]]) => h('a', { href: `#/${id}/${k}`, 'aria-current': k === t && 'page' }, n + (k === 'requests' && s.openRequests ? ` (${s.openRequests})` : '')))), view);
+    if (!id) { frame(me); return await listView(); }
+    const s = await api('GET', '/api/sites/' + id), views = { ready: readyView, install: installView, notice: noticeView, records: recordsView, requests: requestsView, customers: customersView, breach: breachView }, t = views[tab] ? tab : 'ready';
+    frame(me, s, t); const view = await views[t](s);
+    show(h('div', { className: 'head' }, h('h1', {}, NAV[t][0]), t === 'ready' && h('span', { className: 'tag ' + (s.installed ? 'ok' : 'check') }, s.installed ? 'Live on your site' : 'Not installed yet'), h('p', { className: 'shop' }, `${s.config.business} (${s.domain})`)), view);
+    document.title = `${NAV[t][0]}, ${s.config.business} | TriPrivacy`;
   } catch (x) { if (x.status === 401) return authView(new URLSearchParams(location.search).get('scan') ? 'signup' : 'login'); show(h('h1', {}, 'That did not load'), h('p', { className: 'msg bad' }, x.message), h('a', { href: '/app' }, 'Back to your websites')); }
 }
-addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { route(); scrollTo(0, 0); main.focus({ preventScroll: true }); });
 route();

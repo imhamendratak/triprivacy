@@ -3,7 +3,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) +
 // The standing page each business links to: full notice plus the request form, in the visitor's language.
 function privacyCentre({ site, notice, lang, LANGS, types }) {
   const { s, dir } = LANGS[lang], c = site.config, t = (k) => esc(s[k]).replace(/\{site\}/g, () => esc(c.business)).replace('{days}', c.replyDays).replace('dpbi.gov.in', '<a href="https://dpbi.gov.in/" rel="noopener">dpbi.gov.in</a>');
-  return `<!doctype html><html lang="${lang}" dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t('notice')} · ${esc(c.business)}</title><link rel="stylesheet" href="/style.css"></head>
+  return `<!doctype html><html lang="${lang}" dir="${dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${t('notice')} · ${esc(c.business)}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
 <body class="centre" style="--brand:${esc(c.accent)}"><main>
 <header><strong>${esc(c.business)}</strong><label class="inline">${t('language')} <select id="lang">${c.langs.map((l) => `<option value="${l}"${l === lang ? ' selected' : ''}>${LANGS[l].name}</option>`).join('')}</select></label></header>
 <h1>${t('title')}</h1><p class="lede">${t('intro')} ${t('free')}</p>

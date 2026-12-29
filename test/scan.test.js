@@ -29,3 +29,14 @@ test('after install, the scan recognises TriPrivacy and names tags that still le
   app.server.closeAllConnections(); app.server.close();
 });
 });
+test('a scan reports what it is really doing, line by line, and ends with the result', async () => {
+  const { createApp } = require('../src/server'), shop = createShop(); await new Promise((ok) => shop.listen(0, '127.0.0.1', ok)); const p = shop.address().port;
+  const app = await createApp({ db: tempDb(), secret: 's', allowHosts: [`localhost:${p}`], scan: (u, o) => scan(u, { allowHosts: [`localhost:${p}`], upstream: null, settleMs: 300, ...o }) });
+  await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok)); const api = 'http://localhost:' + app.server.address().port;
+  const { id } = await (await fetch(api + '/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://localhost:${p}/` }) })).json();
+  const lines = (await (await fetch(`${api}/api/scan/${id}/run`, { method: 'POST' })).text()).trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual([...new Set(lines.map((l) => l.step).filter(Boolean))], ['start', 'home', 'pages', 'check']);
+  assert.ok(lines.some((l) => l.service === 'Google Analytics')); assert.ok(lines.filter((l) => l.shot).length >= 2);
+  assert.equal(lines.at(-1).state.status, 'done'); assert.ok(!JSON.stringify(await app.db.all('SELECT * FROM scans')).includes('/9j/'), 'page pictures are never stored');
+  shop.closeAllConnections(); shop.close(); app.server.closeAllConnections(); app.server.close();
+});

@@ -39,6 +39,9 @@ npm test
 | Dashboard and landing page | `public/` |
 | WordPress / WooCommerce plugin | `integrations/wordpress/` |
 
+The scan page shows real progress: `POST /api/scan/:id/run` streams one JSON line per event (step, services found, a picture of
+the page the scanner has open) and ends with the result. The pictures are sent to the person waiting and never stored.
+
 Choices worth knowing about:
 
 - **A tracker the notice does not mention stays blocked, even after "Allow all".** Consent only covers what the

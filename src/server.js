@@ -11,7 +11,7 @@ const { LANGS, MISSING, REV } = require('./i18n');
 const { cleanConfig, buildNotice, buildRules, buildCookies, HOST } = require('./notice');
 const { BY_ID, PURPOSES, DATA_ITEMS, matchRule } = require('./vendors');
 const { privacyCentre } = require('./centre');
-const { readiness } = require('./law');
+const { readiness, OPTIONAL } = require('./law');
 const makeWebhooks = require('./webhook');
 const scrypt = promisify(crypto.scrypt);
 const ROOT = path.join(__dirname, '..');
@@ -29,7 +29,7 @@ async function createApp(opt = {}) {
   const publicUrl = () => (opt.publicUrl || E.PUBLIC_URL || (host ? `https://${host}` : `http://localhost:${opt.port || E.PORT || 4000}`)).replace(/\/$/, '');
   const trustProxy = opt.trustProxy ?? (onVercel || E.TRUST_PROXY === '1');
   const allowHosts = opt.allowHosts || (process.env.SCAN_ALLOW_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  const runScan = opt.scan || ((url) => require('./scanner').scan(url, { allowHosts }));
+  const runScan = opt.scan || ((url, o) => require('./scanner').scan(url, { allowHosts, ...o }));
   // Losing this secret makes phone and email lookups impossible, so it is created once and kept.
   const secret = opt.secret || E.TRIPRIVACY_SECRET || (() => {
     if (onVercel) throw new Error('Set TRIPRIVACY_SECRET. There is no disk here to keep a generated one.');
@@ -103,14 +103,15 @@ async function createApp(opt = {}) {
     const dead = (s.status === 'running' && s.started < Date.now() - STALE) || (s.status === 'queued' && s.created < Date.now() - 600e3);
     return { id: s.id, url: s.url, status: dead ? 'failed' : s.status, result: dead ? { error: 'The scan was interrupted. Please run it again.' } : s.result && JSON.parse(s.result) };
   }
-  async function perform(scanId) {
+  async function perform(scanId, onProgress) {
     if (waiting.length >= 10) throw new Fail(503, 'Many scans are running right now. Please try again in a minute.');
+    if (active >= 2) onProgress({ step: 'queue' });
     const release = await slot();
     try {
       const job = await db.get("UPDATE scans SET status='running', started=? WHERE id=? AND status='queued' RETURNING url, site_id", Date.now(), scanId);
       if (!job) return;
       try {
-        const r = await runScan(job.url);
+        const r = await runScan(job.url, { onProgress });
         await db.run("UPDATE scans SET status='done', result=? WHERE id=?", JSON.stringify(r), scanId);
         if (job.site_id && r.triprivacy) await db.run('UPDATE sites SET installed=? WHERE id=? AND key=?', Date.now(), job.site_id, r.triprivacy);
       } catch (e) {
@@ -149,8 +150,8 @@ async function createApp(opt = {}) {
   const lastScan = async (s) => { const l = await db.get("SELECT result FROM scans WHERE site_id=? AND status='done' ORDER BY created DESC LIMIT 1", s.id); return l && JSON.parse(l.result); };
   const log = async (req, s, action) => await db.run('INSERT INTO access_log(site_id,who,action,ts) VALUES(?,?,?,?)', s.id, (await user(req)).email, action, Date.now()); // Rule 6(1)(c)
   const siteView = async (s) => {
-    const n = await currentNotice(s), overdue = (await db.get("SELECT count(*) n FROM requests WHERE site_id=? AND status='open' AND due<?", s.id, Date.now())).n;
-    return { id: s.id, key: s.key, domain: s.domain, config: s.config, installed: s.installed, hasApiKey: !!s.api_key_hash, notice: { version: n.version, ...n.content }, base: publicUrl(), snippet: snippet(s), readiness: readiness(s, await lastScan(s), overdue), webhook: { secret: hooks.secretFor(s.id), ...await hooks.health(s.id) },
+    const scan = await lastScan(s), n = await currentNotice(s), overdue = (await db.get("SELECT count(*) n FROM requests WHERE site_id=? AND status='open' AND due<?", s.id, Date.now())).n;
+    return { id: s.id, key: s.key, domain: s.domain, config: s.config, installed: s.installed, hasApiKey: !!s.api_key_hash, notice: { version: n.version, ...n.content }, base: publicUrl(), snippet: snippet(s), readiness: readiness(s, scan, overdue), lastCheck: scan && { at: scan.at, leaks: scan.vendors.filter((v) => OPTIONAL.includes(v.purpose)).length }, webhook: { secret: hooks.secretFor(s.id), ...await hooks.health(s.id) },
       openRequests: (await db.get("SELECT count(*) n FROM requests WHERE site_id=? AND status='open'", s.id)).n };
   };
 
@@ -204,7 +205,11 @@ async function createApp(opt = {}) {
 
   on('POST', '/api/scan', async (req, res) => { await limit(req, 'scan', 8, 10 * 60e3); const b = await body(req); send(res, 202, await enqueue(domainOf(String(b.url || '')).url)); });
   on('GET', '/api/scan/:id', async (req, res, p) => send(res, 200, await scanState(p.id)));
-  on('POST', '/api/scan/:id/run', async (req, res, p) => { await perform(p.id); send(res, 200, await scanState(p.id)); });
+  on('POST', '/api/scan/:id/run', async (req, res, p) => {
+    // One JSON object per line: progress as it happens, then the finished scan as { state }.
+    const line = (o) => { if (res.destroyed) return; if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' }); res.write(JSON.stringify(o) + '\n'); };
+    await perform(p.id, line); line({ state: await scanState(p.id) }); res.end();
+  });
 
   on('POST', '/api/signup', async (req, res) => {
     await limit(req, 'auth', 20, 10 * 60e3);

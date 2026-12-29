@@ -56,12 +56,15 @@ function inspect() {
 const PAGE_HINTS = [/\/products?\//i, /checkout|\/cart\b/i, /login|sign-?in|sign-?up|register|account/i, /contact/i];
 const PRIVACY = /privacy/i;
 
-async function scan(target, { allowHosts = [], upstream = process.env.HTTPS_PROXY || null, settleMs = SETTLE_MS } = {}) {
+async function scan(target, { allowHosts = [], upstream = process.env.HTTPS_PROXY || null, settleMs = SETTLE_MS, onProgress = () => {} } = {}) {
   const egress = createEgress({ allowHosts, upstream });
   const port = await egress.listen();
   const started = Date.now();
   let browser, timer;
+  const tell = (e) => { try { onProgress(e); } catch { /* a watcher that left must not stop the scan */ } };
+  let seen = 0;
   const run = (async () => {
+    tell({ step: 'start' });
     browser = await chromium.launch({
       executablePath: process.env.SCAN_BROWSER || undefined,
       env: { PATH: process.env.PATH, HOME: '/tmp', LANG: 'en_IN.UTF-8' }, // never hand our secrets to a browser that opens strangers' sites
@@ -77,17 +80,22 @@ async function scan(target, { allowHosts = [], upstream = process.env.HTTPS_PROX
     ctx.on('request', (r) => {
       let u; try { u = new URL(r.url()); } catch { return; }
       if (!/^https?:$/.test(u.protocol)) return;
-      const v = identify(u.href), k = v ? v.id : u.hostname;
+      const v = identify(u.href), k = v ? v.id : u.hostname; seen++;
+      if (v && v.purpose !== 'infra' && !requests.has(k)) tell({ service: v.name, purpose: v.purpose, seen });
       if (!requests.has(k)) requests.set(k, { host: u.hostname, vendor: v && v.id, type: r.resourceType(), count: 0 });
       requests.get(k).count++;
     });
     const visit = async (url) => {
       const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
       await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
+      // What the owner sees while they wait: the page exactly as the scanner has it open. It is streamed, never stored.
+      const shot = await page.screenshot({ type: 'jpeg', quality: 45, timeout: 4000, animations: 'disabled' }).catch(() => null);
+      tell({ seen, title: await page.title().catch(() => ''), ...(shot ? { shot: shot.toString('base64') } : {}) });
       await page.evaluate(() => window.scrollTo(0, document.body ? document.body.scrollHeight / 2 : 0)).catch(() => {});
-      await page.waitForTimeout(settleMs);
+      await page.waitForTimeout(settleMs); tell({ seen });
       return { url: page.url(), status: res ? res.status() : 0, ...(await page.evaluate(inspect)) };
     };
+    tell({ step: 'home', url: target });
     const home = await visit(target);
     if (home.status >= 400) throw new Error(`The site answered with an error (${home.status}). It may be blocking automated visits.`);
     const origin = new URL(home.url), own = siteOf(origin.hostname);
@@ -97,10 +105,13 @@ async function scan(target, { allowHosts = [], upstream = process.env.HTTPS_PROX
     if (privacyLink && internal.includes(privacyLink)) queue.push(privacyLink.href);
     for (const re of PAGE_HINTS) { const l = internal.find((x) => re.test(new URL(x.href).pathname) && !/log-?out/i.test(x.href)); if (l && !queue.includes(l.href)) queue.push(l.href); }
     const pages = [home];
-    for (const url of queue.slice(0, MAX_PAGES - 1)) {
+    const more = queue.slice(0, MAX_PAGES - 1);
+    for (const [i, url] of more.entries()) {
       if (Date.now() - started > BUDGET_MS - 25000) break;
+      tell({ step: 'pages', url, n: i + 1, of: more.length });
       try { pages.push(await visit(url)); } catch { /* one slow page should not sink the scan */ }
     }
+    tell({ step: 'check', seen, pages: pages.length });
     const cookies = (await ctx.cookies()).map((c) => ({ name: c.name, domain: c.domain.replace(/^\./, ''), days: c.expires > 0 ? Math.round((c.expires - Date.now() / 1000) / 86400) : 0 }));
     return assess({ url: home.url, origin, own, pages, privacyLink, cookies, requests: [...requests.values()] });
   })();
